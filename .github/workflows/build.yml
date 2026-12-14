@@ -1,0 +1,493 @@
+name: Build MAYA Hands-Free APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/build.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.5'
+
+      - name: Generate MAYA Hands-Free Android Project
+        run: |
+          python3 - << 'EOF'
+          import os, textwrap
+
+          def write_file(path, content):
+              folder = os.path.dirname(path)
+              if folder:
+                  os.makedirs(folder, exist_ok=True)
+              with open(path, "w", encoding="utf-8") as f:
+                  f.write(textwrap.dedent(content).lstrip("\n"))
+
+          write_file("settings.gradle", """
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "MAYA-Hands-Free"
+          include ':app'
+          """)
+
+          write_file("build.gradle", """
+          plugins {
+              id 'com.android.application' version '8.2.2' apply false
+              id 'org.jetbrains.kotlin.android' version '1.9.22' apply false
+          }
+          """)
+
+          write_file("gradle.properties", """
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          kotlin.code.style=official
+          """)
+
+          write_file("app/build.gradle", """
+          plugins {
+              id 'com.android.application'
+              id 'org.jetbrains.kotlin.android'
+          }
+
+          android {
+              namespace 'com.maya.handsfree'
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId "com.maya.handsfree"
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                  }
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = '17'
+              }
+          }
+
+          dependencies {
+              implementation 'androidx.core:core-ktx:1.12.0'
+              implementation 'androidx.appcompat:appcompat:1.6.1'
+              implementation 'com.google.android.material:material:1.11.0'
+              implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
+              implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+          }
+          """)
+
+          write_file("app/src/main/AndroidManifest.xml", """
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+              <uses-permission android:name="android.permission.CALL_PHONE" />
+              <uses-permission android:name="android.permission.READ_CONTACTS" />
+              <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+
+              <queries>
+                  <intent>
+                      <action android:name="android.intent.action.MAIN" />
+                      <category android:name="android.intent.category.LAUNCHER" />
+                  </intent>
+              </queries>
+
+              <application
+                  android:allowBackup="true"
+                  android:label="MAYA Hands-Free"
+                  android:supportsRtl="true"
+                  android:theme="@style/Theme.MaterialComponents.DayNight.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:screenOrientation="portrait">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <service
+                      android:name=".MayaAccessibilityService"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.accessibilityservice"
+                          android:resource="@xml/accessibility_service_config" />
+                  </service>
+              </application>
+          </manifest>
+          """)
+
+          write_file("app/src/main/res/xml/accessibility_service_config.xml", """
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeAllMask"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows"
+              android:canPerformGestures="true"
+              android:canRetrieveWindowContent="true"
+              android:description="@string/accessibility_desc"
+              android:notificationTimeout="100" />
+          """)
+
+          write_file("app/src/main/res/values/strings.xml", """
+          <resources>
+              <string name="app_name">MAYA Hands-Free</string>
+              <string name="accessibility_desc">MAYA को बिना हाथ लगाए स्क्रीन चलाने, वापस जाने, स्क्रॉल करने और ऐप्स नियंत्रित करने की अनुमति देता है।</string>
+          </resources>
+          """)
+
+          write_file("app/src/main/res/layout/activity_main.xml", r"""
+          <?xml version="1.0" encoding="utf-8"?>
+          <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:background="#0B0F19"
+              android:fillViewport="true">
+
+              <LinearLayout
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:orientation="vertical"
+                  android:padding="20dp">
+
+                  <TextView
+                      android:layout_width="wrap_content"
+                      android:layout_height="wrap_content"
+                      android:text="MAYA HANDS-FREE"
+                      android:textColor="#38BDF8"
+                      android:textSize="24sp"
+                      android:textStyle="bold" />
+
+                  <TextView
+                      android:layout_width="wrap_content"
+                      android:layout_height="wrap_content"
+                      android:layout_marginTop="4dp"
+                      android:text="आवाज़ से पूरा फ़ोन चलाएं • Vivo V20 Optimized"
+                      android:textColor="#94A3B8"
+                      android:textSize="13sp" />
+
+                  <LinearLayout
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:layout_marginTop="16dp"
+                      android:background="#1E293B"
+                      android:orientation="vertical"
+                      android:padding="12dp">
+
+                      <TextView
+                          android:layout_width="wrap_content"
+                          android:layout_height="wrap_content"
+                          android:text="Gemini API Key"
+                          android:textColor="#E2E8F0"
+                          android:textSize="12sp" />
+
+                      <LinearLayout
+                          android:layout_width="match_parent"
+                          android:layout_height="wrap_content"
+                          android:layout_marginTop="6dp"
+                          android:orientation="horizontal">
+
+                          <EditText
+                              android:id="@+id/etApiKey"
+                              android:layout_width="0dp"
+                              android:layout_height="44dp"
+                              android:layout_weight="1"
+                              android:background="#0F172A"
+                              android:hint="AIzaSy... यहाँ पेस्ट करें"
+                              android:inputType="textPassword"
+                              android:paddingHorizontal="10dp"
+                              android:textColor="#FFFFFF"
+                              android:textColorHint="#64748B"
+                              android:textSize="13sp" />
+
+                          <Button
+                              android:id="@+id/btnSaveKey"
+                              android:layout_width="wrap_content"
+                              android:layout_height="44dp"
+                              android:layout_marginStart="8dp"
+                              android:backgroundTint="#0284C7"
+                              android:text="Save"
+                              android:textColor="#FFFFFF" />
+                      </LinearLayout>
+                  </LinearLayout>
+
+                  <LinearLayout
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:layout_marginTop="16dp"
+                      android:background="#1E293B"
+                      android:orientation="vertical"
+                      android:padding="14dp">
+
+                      <TextView
+                          android:id="@+id/tvStatus"
+                          android:layout_width="wrap_content"
+                          android:layout_height="wrap_content"
+                          android:text="स्थिति: तैयार है (नीचे बटन दबाएं)"
+                          android:textColor="#34D399"
+                          android:textSize="15sp"
+                          android:textStyle="bold" />
+
+                      <TextView
+                          android:layout_width="wrap_content"
+                          android:layout_height="wrap_content"
+                          android:layout_marginTop="10dp"
+                          android:text="माइक आवाज़ स्तर (Mic Input Meter):"
+                          android:textColor="#94A3B8"
+                          android:textSize="12sp" />
+
+                      <ProgressBar
+                          android:id="@+id/micLevelBar"
+                          style="?android:attr/progressBarStyleHorizontal"
+                          android:layout_width="match_parent"
+                          android:layout_height="12dp"
+                          android:layout_marginTop="6dp"
+                          android:max="100"
+                          android:progress="0"
+                          android:progressTint="#38BDF8" />
+                  </LinearLayout>
+
+                  <Button
+                      android:id="@+id/btnToggleMaya"
+                      android:layout_width="match_parent"
+                      android:layout_height="58dp"
+                      android:layout_marginTop="16dp"
+                      android:backgroundTint="#0EA5E9"
+                      android:text="🎙️ माया शुरू करें (Hands-Free)"
+                      android:textColor="#FFFFFF"
+                      android:textSize="16sp"
+                      android:textStyle="bold" />
+
+                  <Button
+                      android:id="@+id/btnAccessibility"
+                      android:layout_width="match_parent"
+                      android:layout_height="46dp"
+                      android:layout_marginTop="10dp"
+                      android:backgroundTint="#334155"
+                      android:text="⚙️ Hands-Free स्क्रीन कंट्रोल (Accessibility) चालू करें"
+                      android:textColor="#E2E8F0"
+                      android:textSize="12sp" />
+
+                  <LinearLayout
+                      android:layout_width="match_parent"
+                      android:layout_height="0dp"
+                      android:layout_marginTop="16dp"
+                      android:layout_weight="1"
+                      android:background="#111827"
+                      android:orientation="vertical"
+                      android:padding="12dp">
+
+                      <TextView
+                          android:layout_width="wrap_content"
+                          android:layout_height="wrap_content"
+                          android:text="लाइव बातचीत और कमांड:"
+                          android:textColor="#94A3B8"
+                          android:textSize="12sp" />
+
+                      <TextView
+                          android:id="@+id/tvTranscript"
+                          android:layout_width="match_parent"
+                          android:layout_height="wrap_content"
+                          android:layout_marginTop="8dp"
+                          android:lineSpacingExtra="4dp"
+                          android:text="यहाँ आपकी आवाज़ और माया के जवाब दिखेंगे...\n\nउदाहरण बोलें:\n• 'यूट्यूब खोलो'\n• 'मम्मी को कॉल लगाओ'\n• 'व्हाट्सएप पर राहुल को मैसेज भेजो नमस्ते'\n• 'नीचे स्क्रॉल करो' / 'वापस जाओ'"
+                          android:textColor="#F1F5F9"
+                          android:textSize="14sp" />
+                  </LinearLayout>
+
+              </LinearLayout>
+          </ScrollView>
+          """)
+
+          write_file("app/src/main/java/com/maya/handsfree/MayaAccessibilityService.kt", r"""
+          package com.maya.handsfree
+
+          import android.accessibilityservice.AccessibilityService
+          import android.accessibilityservice.GestureDescription
+          import android.graphics.Path
+          import android.view.accessibility.AccessibilityEvent
+
+          class MayaAccessibilityService : AccessibilityService() {
+
+              companion object {
+                  var instance: MayaAccessibilityService? = null
+              }
+
+              override fun onServiceConnected() {
+                  super.onServiceConnected()
+                  instance = this
+              }
+
+              override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+
+              override fun onInterrupt() {}
+
+              override fun onDestroy() {
+                  super.onDestroy()
+                  instance = null
+              }
+
+              fun goBack(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
+
+              fun goHome(): Boolean = performGlobalAction(GLOBAL_ACTION_HOME)
+
+              fun openNotifications(): Boolean = performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+
+              fun scrollDown() {
+                  val displayMetrics = resources.displayMetrics
+                  val x = displayMetrics.widthPixels / 2f
+                  val startY = displayMetrics.heightPixels * 0.75f
+                  val endY = displayMetrics.heightPixels * 0.25f
+                  val path = Path().apply {
+                      moveTo(x, startY)
+                      lineTo(x, endY)
+                  }
+                  val gesture = GestureDescription.Builder()
+                      .addStroke(GestureDescription.StrokeDescription(path, 0, 350))
+                      .build()
+                  dispatchGesture(gesture, null, null)
+              }
+
+              fun scrollUp() {
+                  val displayMetrics = resources.displayMetrics
+                  val x = displayMetrics.widthPixels / 2f
+                  val startY = displayMetrics.heightPixels * 0.25f
+                  val endY = displayMetrics.heightPixels * 0.75f
+                  val path = Path().apply {
+                      moveTo(x, startY)
+                      lineTo(x, endY)
+                  }
+                  val gesture = GestureDescription.Builder()
+                      .addStroke(GestureDescription.StrokeDescription(path, 0, 350))
+                      .build()
+                  dispatchGesture(gesture, null, null)
+              }
+          }
+          """)
+
+          write_file("app/src/main/java/com/maya/handsfree/PhoneActionExecutor.kt", r"""
+          package com.maya.handsfree
+
+          import android.Manifest
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.net.Uri
+          import android.provider.ContactsContract
+          import androidx.core.content.ContextCompat
+          import java.net.URLEncoder
+
+          class PhoneActionExecutor(private val context: Context) {
+
+              fun executeCommand(rawText: String): String? {
+                  val text = rawText.trim().lowercase()
+
+                  if (text.contains("वापस जाओ") || text.contains("बैक करो") || text == "back" || text.contains("go back")) {
+                      val ok = MayaAccessibilityService.instance?.goBack() ?: false
+                      return if (ok) "ठीक है, पीछे जा रही हूँ।" else "कृपया पहले Accessibility अनुमति चालू करें।"
+                  }
+                  if (text.contains("होम स्क्रीन") || text.contains("होम पर जाओ") || text == "home") {
+                      val ok = MayaAccessibilityService.instance?.goHome() ?: false
+                      return if (ok) "होम स्क्रीन पर आ गए हैं।" else "कृपया पहले Accessibility अनुमति चालू करें।"
+                  }
+                  if (text.contains("नीचे स्क्रॉल") || text.contains("स्क्रॉल डाउन") || text.contains("scroll down")) {
+                      MayaAccessibilityService.instance?.scrollDown()
+                      return "नीचे स्क्रॉल कर दिया है।"
+                  }
+                  if (text.contains("ऊपर स्क्रॉल") || text.contains("स्क्रॉल अप") || text.contains("scroll up")) {
+                      MayaAccessibilityService.instance?.scrollUp()
+                      return "ऊपर स्क्रॉल कर दिया है।"
+                  }
+                  if (text.contains("नोटिफिकेशन") || text.contains("notification")) {
+                      MayaAccessibilityService.instance?.openNotifications()
+                      return "नोटिफिकेशन पैनल खोल दिया है।"
+                  }
+
+                  if (text.contains("कॉल") || text.contains("फोन लगा") || text.contains("फ़ोन लगा") || text.startsWith("call ")) {
+                      val name = extractTargetName(rawText)
+                      if (name.isNotBlank()) {
+                          val number = findContactNumber(name)
+                          if (number != null) {
+                              makeDirectCall(number)
+                              return "$name को कॉल लगा रही हूँ।"
+                          } else {
+                              return "कंटैक्ट्स में $name का नंबर नहीं मिला।"
+                          }
+                      }
+                  }
+
+                  if (text.contains("व्हाट्सएप") || text.contains("whatsapp")) {
+                      if (text.contains("खोलो") || text.contains("open")) {
+                          return openAppByName("whatsapp")
+                      }
+                      val cleaned = rawText
+                          .replace(Regex("(?i)व्हाट्सएप|whatsapp|पर|को|मैसेज|संदेश|भेजो|लिखो|send|message|to"), " ")
+                          .trim()
+                          .replace(Regex("\\s+"), " ")
+                      val parts = cleaned.split(" ", limit = 2)
+                      if (parts.isNotEmpty() && parts[0].isNotBlank()) {
+                          val contactName = parts[0]
+                          val msgBody = if (parts.size > 1) parts[1] else ""
+                          val number = findContactNumber(contactName)
+                          if (number != null) {
+                              openWhatsAppChat(number, msgBody)
+                              return "$contactName की व्हाट्सएप चैट खोल दी है।"
+                          }
+                      }
+                      return openAppByName("whatsapp")
+                  }
+
+                  if (text.contains("खोलो") || text.contains("ओपन") || text.startsWith("open ")) {
+                      val appQuery = rawText
+                          .replace(Regex("(?i)माया|maya|खोलो|ओपन करो|ओपन|चलाओ|open|app|ऐप"), "")
+                          .trim()
+                      if (appQuery.isNotBlank()) {
+                          return openAppByName(appQuery)
+                      }
+                  }
+
+                  if (text.contains("यूट्यूब पर") || text.contains("youtube पर")) {
+                      val query = rawText.replace(Regex("(?i).*?(?:यूट्यूब|youtube)\\
