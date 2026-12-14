@@ -1,28 +1,23 @@
-    private fun pickMayaVoice() {
-        try {
-            val hiVoices = tts?.voices?.filter { it.locale.language == "hi" } ?: return
-            val best = hiVoices.firstOrNull { it.name.contains("hia", true) || it.name.contains("hid", true) }
-                ?: hiVoices.firstOrNull { it.name.contains("female", true) && !it.isNetworkConnectionRequired }
-                ?: hiVoices.firstOrNull { it.quality >= Voice.QUALITY_HIGH }
-                ?: hiVoices.firstOrNull()
-            best?.let { tts?.voice = it }
-        } catch (_: Exception) {}
-    }
-
-    override fun onInit(s: Int) {
-        if (s == TextToSpeech.SUCCESS) {
-            tts?.language = Locale("hi", "IN")
-            pickMayaVoice()
-            tts?.setPitch(1.08f)
-            tts?.setSpeechRate(0.96f)
-            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(u: String?) {}
-                override fun onDone(u: String?) { speaking = false; if (active) handler.postDelayed({ listen() }, 300) }
-                override fun onError(u: String?) { speaking = false; if (active) handler.postDelayed({ listen() }, 300) }
-            })
-        }
-    }
-    override fun onDestroy() { super.onDestroy(); stopMaya(); tts?.shutdown() }
-}
-""")
-print("PART 2 OK")
+name: Build MAYA APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.5'
+      - run: |
+          python3 part1.py
+          python3 part2.py
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
+          gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MAYA-HandsFree-VivoV20
+          path: app/build/outputs/apk/debug/*.apk
