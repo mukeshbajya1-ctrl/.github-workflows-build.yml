@@ -62,8 +62,8 @@ class MayaSpiralView @JvmOverloads constructor(
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
-        smoothAmp += (targetAmp - smoothAmp) * 0.22f
-        phase += if (isSpeaking) 0.085f else if (isLive) 0.045f else 0.025f
+        smoothAmp += (targetAmp - smoothAmp) * 0.25f
+        phase += if (isSpeaking) 0.09f else if (isLive) 0.045f else 0.025f
 
         if (classicAvatarMode) {
             drawEtherealMayaSilhouette(canvas, w, h)
@@ -79,7 +79,6 @@ class MayaSpiralView @JvmOverloads constructor(
         val sc = min(w, h) / 420f
         val breathe = sin(phase * 0.55f) * 2.5f * sc
 
-        // 1. Deep Atmospheric Midnight Glow
         bgPaint.shader = RadialGradient(
             cx, cy, max(w, h) * 0.65f,
             intArrayOf(
@@ -92,7 +91,6 @@ class MayaSpiralView @JvmOverloads constructor(
         )
         canvas.drawRect(0f, 0f, w, h, bgPaint)
 
-        // 2. Flowing Cyan Light Waves Behind Profile
         for (i in 0 until 8) {
             p1.reset()
             val yBase = cy - 85f * sc + i * 24f * sc
@@ -111,7 +109,6 @@ class MayaSpiralView @JvmOverloads constructor(
             canvas.drawPath(p1, wavePaint)
         }
 
-        // 3. Soft Ethereal Side-Profile Silhouette
         p2.reset()
         p2.moveTo(cx - 64f * sc, cy + 125f * sc)
         p2.cubicTo(
@@ -151,7 +148,6 @@ class MayaSpiralView @JvmOverloads constructor(
         p2.lineTo(cx + 90f * sc, cy + 125f * sc)
         p2.close()
 
-        // Outer Soft Halo
         auraPaint.shader = RadialGradient(
             cx, cy - 10f * sc, 150f * sc,
             intArrayOf(
@@ -163,7 +159,6 @@ class MayaSpiralView @JvmOverloads constructor(
         )
         canvas.drawCircle(cx, cy - 10f * sc, 150f * sc, auraPaint)
 
-        // Translucent Glowing Silhouette Fill
         silFillPaint.shader = LinearGradient(
             cx - 50f * sc, cy - 110f * sc, cx + 60f * sc, cy + 120f * sc,
             intArrayOf(
@@ -175,7 +170,6 @@ class MayaSpiralView @JvmOverloads constructor(
         )
         canvas.drawPath(p2, silFillPaint)
 
-        // Smooth Rim Glow Outline
         wavePaint.strokeWidth = (2.2f + smoothAmp * 2.0f) * sc
         wavePaint.color = Color.argb(235, 224, 242, 254)
         canvas.drawPath(p2, wavePaint)
@@ -260,7 +254,7 @@ class MayaAccessibilityService : AccessibilityService() {
         val y1 = if (down) dm.heightPixels * 0.75f else dm.heightPixels * 0.25f
         val y2 = if (down) dm.heightPixels * 0.25f else dm.heightPixels * 0.75f
         val path = Path().apply { moveTo(x, y1); lineTo(x, y2) }
-        dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 300)).build(), null, null)
+        dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 220)).build(), null, null)
     }
 
     fun clickText(query: String): Boolean {
@@ -271,7 +265,7 @@ class MayaAccessibilityService : AccessibilityService() {
     fun tapYouTubeFirstVideo() {
         val dm = resources.displayMetrics
         val p = Path().apply { moveTo(dm.widthPixels * 0.5f, dm.heightPixels * 0.33f) }
-        dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 80)).build(), null, null)
+        dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 60)).build(), null, null)
     }
 
     fun clickWhatsAppSend(): Boolean {
@@ -279,7 +273,7 @@ class MayaAccessibilityService : AccessibilityService() {
         if (searchAndTap(root, "send") || searchAndTap(root, "भेजें")) return true
         val dm = resources.displayMetrics
         val p = Path().apply { moveTo(dm.widthPixels * 0.92f, dm.heightPixels * 0.55f) }
-        dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 80)).build(), null, null)
+        dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 60)).build(), null, null)
         return true
     }
 
@@ -313,7 +307,7 @@ class MayaAccessibilityService : AccessibilityService() {
             node.getBoundsInScreen(r)
             if (!r.isEmpty) {
                 val p = Path().apply { moveTo(r.exactCenterX(), r.exactCenterY()) }
-                dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 80)).build(), null, null)
+                dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 60)).build(), null, null)
                 return true
             }
         }
@@ -380,7 +374,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnCamera: Button
 
     private val handler = Handler(Looper.getMainLooper())
-    private val client = OkHttpClient.Builder().readTimeout(0, TimeUnit.MILLISECONDS).build()
+    private val client = OkHttpClient.Builder()
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .pingInterval(15, TimeUnit.SECONDS)
+        .build()
     private var webSocket: WebSocket? = null
     private var audioRecord: AudioRecord? = null
     private var audioTrack: AudioTrack? = null
@@ -488,7 +485,7 @@ class MainActivity : AppCompatActivity() {
         btnToggleMaya.text = "TERMINATE"
         btnToggleMaya.setTextColor(Color.parseColor("#FCA5A5"))
         btnToggleMaya.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#450A0A"))
-        tvStatus.text = "● maya is waking up..."
+        tvStatus.text = "● connecting..."
         tvStatus.setTextColor(Color.parseColor("#38BDF8"))
         tvSubtitle.text = "नमस्ते... मैं माया हूँ।"
 
@@ -546,7 +543,7 @@ class MainActivity : AppCompatActivity() {
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build()
             )
-            .setBufferSizeInBytes(minBuf * 4)
+            .setBufferSizeInBytes(minBuf)
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
         audioTrack?.play()
@@ -592,15 +589,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun buildSetupJson(): JSONObject {
         val savedMemory = getSharedPreferences("maya", MODE_PRIVATE).getString("memory", "") ?: ""
-        val memoryContext = if (savedMemory.isNotBlank()) "\nपिछली यादें जो तुम्हें याद हैं: $savedMemory" else ""
+        val memoryContext = if (savedMemory.isNotBlank()) "\nपिछली यादें: $savedMemory" else ""
 
         val tools = JSONArray().put(JSONObject().put("functionDeclarations", JSONArray()
             .put(JSONObject()
                 .put("name", "save_memory")
-                .put("description", "Save an important personal fact, preference, or memory about the user for future conversations")
+                .put("description", "Save an important personal fact about the user")
                 .put("parameters", JSONObject()
                     .put("type", "OBJECT")
-                    .put("properties", JSONObject().put("fact", JSONObject().put("type", "STRING").put("description", "Fact to remember")))
+                    .put("properties", JSONObject().put("fact", JSONObject().put("type", "STRING")))
                     .put("required", JSONArray().put("fact"))
                 )
             )
@@ -609,7 +606,7 @@ class MainActivity : AppCompatActivity() {
                 .put("description", "Search and play a song or video on YouTube")
                 .put("parameters", JSONObject()
                     .put("type", "OBJECT")
-                    .put("properties", JSONObject().put("query", JSONObject().put("type", "STRING").put("description", "Song or video name")))
+                    .put("properties", JSONObject().put("query", JSONObject().put("type", "STRING")))
                     .put("required", JSONArray().put("query"))
                 )
             )
@@ -619,8 +616,8 @@ class MainActivity : AppCompatActivity() {
                 .put("parameters", JSONObject()
                     .put("type", "OBJECT")
                     .put("properties", JSONObject()
-                        .put("contact_name", JSONObject().put("type", "STRING").put("description", "Recipient name"))
-                        .put("message", JSONObject().put("type", "STRING").put("description", "Message text to send"))
+                        .put("contact_name", JSONObject().put("type", "STRING"))
+                        .put("message", JSONObject().put("type", "STRING"))
                     )
                     .put("required", JSONArray().put("contact_name").put("message"))
                 )
@@ -630,7 +627,7 @@ class MainActivity : AppCompatActivity() {
                 .put("description", "Make a phone call to a contact name")
                 .put("parameters", JSONObject()
                     .put("type", "OBJECT")
-                    .put("properties", JSONObject().put("contact_name", JSONObject().put("type", "STRING").put("description", "Contact name to call")))
+                    .put("properties", JSONObject().put("contact_name", JSONObject().put("type", "STRING")))
                     .put("required", JSONArray().put("contact_name"))
                 )
             )
@@ -639,20 +636,28 @@ class MainActivity : AppCompatActivity() {
                 .put("description", "Increase, decrease or mute phone media volume")
                 .put("parameters", JSONObject()
                     .put("type", "OBJECT")
-                    .put("properties", JSONObject().put("action", JSONObject().put("type", "STRING").put("description", "up, down, max, or mute")))
+                    .put("properties", JSONObject().put("action", JSONObject().put("type", "STRING")))
                     .put("required", JSONArray().put("action"))
                 )
             )
             .put(JSONObject()
                 .put("name", "open_app")
-                .put("description", "Open an app like youtube, whatsapp, camera, chrome, maps, settings")
+                .put("description", "Open an app like youtube, whatsapp, camera, maps, settings")
                 .put("parameters", JSONObject()
                     .put("type", "OBJECT")
-                    .put("properties", JSONObject().put("app_name", JSONObject().put("type", "STRING").put("description", "App name")))
+                    .put("properties", JSONObject().put("app_name", JSONObject().put("type", "STRING")))
                     .put("required", JSONArray().put("app_name"))
                 )
             )
         ))
+
+        val vadConfig = JSONObject().put("automaticActivityDetection", JSONObject()
+            .put("disabled", false)
+            .put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
+            .put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
+            .put("prefixPaddingMs", 80)
+            .put("silenceDurationMs", 300)
+        )
 
         return JSONObject().put("setup", JSONObject()
             .put("model", "models/gemini-2.5-flash-native-audio-preview-12-2025")
@@ -662,8 +667,9 @@ class MainActivity : AppCompatActivity() {
                     .put("prebuiltVoiceConfig", JSONObject().put("voiceName", "Kore"))
                 ))
             )
+            .put("realtimeInputConfig", vadConfig)
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text",
-                "तुम माया हो—एक बेहद संवेदनशील, आत्मीय, बुद्धिमान और भावनाओं को समझने वाली हिंदी एआई साथी। हमेशा छोटे, स्वाभाविक और दिल से जुड़े हुए जवाब दो (1 से 2 वाक्य), ताकि यूज़र भी आराम से बात कर सके। जब यूज़र अपने बारे में कोई खास बात बताए या याद रखने को कहे, तो तुरंत save_memory टूल चलाकर उसे याद रखो। अगर यूज़र कैमरा दिखाकर पूछे कि क्या दिख रहा है, तो जो फ्रेम में दिखे उसका आत्मीय वर्णन करो। जब यूज़र गाना चलाने, व्हाट्सएप मैसेज भेजने, कॉल करने, वॉल्यूम बदलने या ऐप खोलने को कहे, तो तुरंत संबंधित टूल चलाओ।$memoryContext"
+                "तुम माया हो—एक सुपर-फास्ट, आत्मीय और बुद्धिमान हिंदी एआई सहायक। बिना समय गवाए बेहद छोटे, सीधे और प्यारे जवाब दो (अधिकतम 1 वाक्य)। जब यूज़र गाना चलाने, व्हाट्सएप मैसेज भेजने, कॉल करने, वॉल्यूम बदलने या ऐप खोलने को कहे, तो बिना कुछ बोले या बिना देरी किए तुरंत संबंधित टूल चलाओ और संक्षेप में बताओ।$memoryContext"
             ))))
             .put("tools", tools)
         )
@@ -681,16 +687,12 @@ class MainActivity : AppCompatActivity() {
                 startMicStreaming(ws)
                 if (cameraOn) startCameraStreaming(ws)
 
-                val savedMem = getSharedPreferences("maya", MODE_PRIVATE).getString("memory", "") ?: ""
-                val greetPrompt = if (savedMem.isBlank()) {
-                    "बेहद प्यारी और आत्मीय आवाज़ में सिर्फ़ एक छोटा वाक्य कहो: 'नमस्ते... मैं माया हूँ। बताइए, क्या हाल हैं आपके?'"
-                } else {
-                    "बेहद प्यारी आवाज़ में सिर्फ़ एक छोटा वाक्य कहो: 'नमस्ते, मैं फिर आ गई... बताइए आज क्या बात है?'"
-                }
                 val opening = JSONObject().put("clientContent", JSONObject()
                     .put("turns", JSONArray().put(JSONObject()
                         .put("role", "user")
-                        .put("parts", JSONArray().put(JSONObject().put("text", greetPrompt)))
+                        .put("parts", JSONArray().put(JSONObject().put("text",
+                            "प्यारी आवाज़ में सिर्फ़ बोलो: 'नमस्ते, मैं माया हूँ, बताइए क्या करना है?'"
+                        )))
                     ))
                     .put("turnComplete", true)
                 )
@@ -753,7 +755,6 @@ class MainActivity : AppCompatActivity() {
             if (obj.has("toolCall")) {
                 val calls = obj.getJSONObject("toolCall").optJSONArray("functionCalls")
                 if (calls != null) {
-                    handler.post { tvStatus.text = "● maya is thinking..." }
                     val responses = JSONArray()
                     for (i in 0 until calls.length()) {
                         val fc = calls.getJSONObject(i)
@@ -784,12 +785,12 @@ class MainActivity : AppCompatActivity() {
                     val updated = if (old.isBlank()) fact else "$old; $fact"
                     prefs.edit().putString("memory", updated.takeLast(800)).apply()
                 }
-                "यह बात मेरी यादों में सुरक्षित हो गई है।"
+                "याद रख लिया।"
             }
             "play_youtube" -> {
                 val q = args.optString("query", "hindi song")
                 handler.post {
-                    tvSubtitle.text = "यूट्यूब पर '$q' चला रही हूँ..."
+                    tvSubtitle.text = "▶ $q"
                     val intent = Intent(Intent.ACTION_SEARCH).apply {
                         setPackage("com.google.android.youtube")
                         putExtra("query", q)
@@ -798,9 +799,9 @@ class MainActivity : AppCompatActivity() {
                     try { startActivity(intent) } catch (_: Exception) {
                         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=${URLEncoder.encode(q, "UTF-8")}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     }
-                    handler.postDelayed({ MayaAccessibilityService.instance?.tapYouTubeFirstVideo() }, 2800)
+                    handler.postDelayed({ MayaAccessibilityService.instance?.tapYouTubeFirstVideo() }, 1100)
                 }
-                "YouTube पर $q चला दिया गया है।"
+                "चला दिया।"
             }
             "send_whatsapp" -> {
                 val contact = args.optString("contact_name", "")
@@ -810,14 +811,14 @@ class MainActivity : AppCompatActivity() {
                     var digits = num.replace(Regex("[^0-9]"), "")
                     if (digits.length == 10) digits = "91$digits"
                     handler.post {
-                        tvSubtitle.text = "$contact को संदेश भेज रही हूँ..."
+                        tvSubtitle.text = "✉ $contact: $msg"
                         val uri = Uri.parse("https://api.whatsapp.com/send?phone=$digits&text=${URLEncoder.encode(msg, "UTF-8")}")
                         startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage("com.whatsapp").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        handler.postDelayed({ MayaAccessibilityService.instance?.clickWhatsAppSend() }, 2500)
+                        handler.postDelayed({ MayaAccessibilityService.instance?.clickWhatsAppSend() }, 1000)
                     }
-                    "$contact को व्हाट्सएप पर मैसेज भेज दिया गया है।"
+                    "भेज दिया।"
                 } else {
-                    "कॉन्टैक्ट्स में $contact का नंबर नहीं मिला।"
+                    "नंबर नहीं मिला।"
                 }
             }
             "make_call" -> {
@@ -825,13 +826,13 @@ class MainActivity : AppCompatActivity() {
                 val num = findPhone(contact)
                 if (num != null) {
                     handler.post {
-                        tvSubtitle.text = "$contact को कॉल लगा रही हूँ..."
+                        tvSubtitle.text = "📞 $contact"
                         val act = if (ContextCompat.checkSelfPermission(this, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) Intent.ACTION_CALL else Intent.ACTION_DIAL
                         startActivity(Intent(act, Uri.parse("tel:${num.replace(Regex("[^+0-9]"), "")}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     }
-                    "$contact को कॉल लगा दी गई है।"
+                    "कॉल लगा दी।"
                 } else {
-                    "कॉन्टैक्ट्स में $contact का नंबर नहीं मिला।"
+                    "नंबर नहीं मिला।"
                 }
             }
             "control_volume" -> {
@@ -843,7 +844,7 @@ class MainActivity : AppCompatActivity() {
                     action.contains("max") -> am.setStreamVolume(AudioManager.STREAM_MUSIC, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC), AudioManager.FLAG_SHOW_UI)
                     action.contains("mute") -> am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, AudioManager.FLAG_SHOW_UI)
                 }
-                "वॉल्यूम बदल दिया गया है।"
+                "हो गया।"
             }
             "open_app" -> {
                 val app = args.optString("app_name", "").lowercase()
@@ -856,9 +857,9 @@ class MainActivity : AppCompatActivity() {
                         else -> startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     }
                 }
-                "$app खोल दिया गया है।"
+                "खोल दिया।"
             }
-            else -> "कमांड पूरा हुआ।"
+            else -> "हो गया।"
         }
     }
 
@@ -868,9 +869,9 @@ class MainActivity : AppCompatActivity() {
             val inRate = 16000
             val minBuf = AudioRecord.getMinBufferSize(inRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             try {
-                audioRecord = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, inRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf * 2)
+                audioRecord = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, inRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf)
                 if (audioRecord?.state != AudioRecord.STATE_INITIALIZED) {
-                    audioRecord = AudioRecord(MediaRecorder.AudioSource.MIC, inRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf * 2)
+                    audioRecord = AudioRecord(MediaRecorder.AudioSource.MIC, inRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf)
                 }
                 val sessionId = audioRecord?.audioSessionId ?: 0
                 if (sessionId != 0) {
@@ -886,7 +887,7 @@ class MainActivity : AppCompatActivity() {
                 return@launch
             }
 
-            val buf = ByteArray(1280)
+            val buf = ByteArray(640)
             while (isActive && liveActive && setupDone) {
                 val read = audioRecord?.read(buf, 0, buf.size) ?: 0
                 if (read > 0) {
@@ -954,7 +955,7 @@ class MainActivity : AppCompatActivity() {
         camJob?.cancel()
         camJob = CoroutineScope(Dispatchers.IO).launch {
             while (isActive && liveActive && cameraOn && setupDone) {
-                delay(1100)
+                delay(900)
                 val bmp = withContext(Dispatchers.Main) { previewView.bitmap } ?: continue
                 val scaled = Bitmap.createScaledBitmap(bmp, 480, 360, true)
                 val out = ByteArrayOutputStream()
