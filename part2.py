@@ -62,8 +62,8 @@ class MayaSpiralView @JvmOverloads constructor(
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
-        smoothAmp += (targetAmp - smoothAmp) * 0.25f
-        phase += if (isSpeaking) 0.09f else if (isLive) 0.045f else 0.025f
+        smoothAmp += (targetAmp - smoothAmp) * 0.28f
+        phase += if (isSpeaking) 0.095f else if (isLive) 0.05f else 0.025f
 
         if (classicAvatarMode) {
             drawEtherealMayaSilhouette(canvas, w, h)
@@ -254,7 +254,7 @@ class MayaAccessibilityService : AccessibilityService() {
         val y1 = if (down) dm.heightPixels * 0.75f else dm.heightPixels * 0.25f
         val y2 = if (down) dm.heightPixels * 0.25f else dm.heightPixels * 0.75f
         val path = Path().apply { moveTo(x, y1); lineTo(x, y2) }
-        dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 220)).build(), null, null)
+        dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 180)).build(), null, null)
     }
 
     fun clickText(query: String): Boolean {
@@ -265,7 +265,7 @@ class MayaAccessibilityService : AccessibilityService() {
     fun tapYouTubeFirstVideo() {
         val dm = resources.displayMetrics
         val p = Path().apply { moveTo(dm.widthPixels * 0.5f, dm.heightPixels * 0.33f) }
-        dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 60)).build(), null, null)
+        dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 50)).build(), null, null)
     }
 
     fun clickWhatsAppSend(): Boolean {
@@ -273,7 +273,7 @@ class MayaAccessibilityService : AccessibilityService() {
         if (searchAndTap(root, "send") || searchAndTap(root, "भेजें")) return true
         val dm = resources.displayMetrics
         val p = Path().apply { moveTo(dm.widthPixels * 0.92f, dm.heightPixels * 0.55f) }
-        dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 60)).build(), null, null)
+        dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 50)).build(), null, null)
         return true
     }
 
@@ -307,7 +307,7 @@ class MayaAccessibilityService : AccessibilityService() {
             node.getBoundsInScreen(r)
             if (!r.isEmpty) {
                 val p = Path().apply { moveTo(r.exactCenterX(), r.exactCenterY()) }
-                dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 60)).build(), null, null)
+                dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 50)).build(), null, null)
                 return true
             }
         }
@@ -330,8 +330,6 @@ import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.media.*
-import android.media.audiofx.AcousticEchoCanceler
-import android.media.audiofx.NoiseSuppressor
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -381,8 +379,6 @@ class MainActivity : AppCompatActivity() {
     private var webSocket: WebSocket? = null
     private var audioRecord: AudioRecord? = null
     private var audioTrack: AudioTrack? = null
-    private var aec: AcousticEchoCanceler? = null
-    private var ns: NoiseSuppressor? = null
     private var micJob: Job? = null
     private var camJob: Job? = null
 
@@ -391,6 +387,7 @@ class MainActivity : AppCompatActivity() {
     private var cameraOn = false
     private var useFrontCam = true
     private var cameraProvider: ProcessCameraProvider? = null
+    private val phoneCache = HashMap<String, String>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -476,6 +473,25 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun preloadContacts() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                contentResolver.query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER),
+                    null, null, null
+                )?.use { c ->
+                    while (c.moveToNext()) {
+                        val name = c.getString(0)?.lowercase()?.trim() ?: continue
+                        val num = c.getString(1) ?: continue
+                        phoneCache[name] = num
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
     private fun startLive(apiKey: String) {
         liveActive = true
         setupDone = false
@@ -487,12 +503,13 @@ class MainActivity : AppCompatActivity() {
         btnToggleMaya.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#450A0A"))
         tvStatus.text = "● connecting..."
         tvStatus.setTextColor(Color.parseColor("#38BDF8"))
-        tvSubtitle.text = "नमस्ते... मैं माया हूँ।"
+        tvSubtitle.text = "मैं सुन रही हूँ..."
 
         val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        am.mode = AudioManager.MODE_IN_COMMUNICATION
+        am.mode = AudioManager.MODE_NORMAL
         am.isSpeakerphoneOn = true
 
+        preloadContacts()
         setupAudioPlayer()
         connectGeminiLive(apiKey)
     }
@@ -507,16 +524,11 @@ class MainActivity : AppCompatActivity() {
         camJob?.cancel()
         try { webSocket?.close(1000, "User stopped") } catch (_: Exception) {}
         webSocket = null
-        try { aec?.release(); ns?.release() } catch (_: Exception) {}
-        aec = null; ns = null
         try { audioRecord?.stop(); audioRecord?.release() } catch (_: Exception) {}
         audioRecord = null
         try { audioTrack?.stop(); audioTrack?.release() } catch (_: Exception) {}
         audioTrack = null
         stopCamera()
-
-        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        am.mode = AudioManager.MODE_NORMAL
 
         btnToggleMaya.text = "START AI"
         btnToggleMaya.setTextColor(Color.parseColor("#38BDF8"))
@@ -532,7 +544,7 @@ class MainActivity : AppCompatActivity() {
         audioTrack = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
             )
@@ -589,12 +601,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun buildSetupJson(): JSONObject {
         val savedMemory = getSharedPreferences("maya", MODE_PRIVATE).getString("memory", "") ?: ""
-        val memoryContext = if (savedMemory.isNotBlank()) "\nपिछली यादें: $savedMemory" else ""
+        val memoryContext = if (savedMemory.isNotBlank()) "\nयादें: $savedMemory" else ""
 
         val tools = JSONArray().put(JSONObject().put("functionDeclarations", JSONArray()
             .put(JSONObject()
                 .put("name", "save_memory")
-                .put("description", "Save an important personal fact about the user")
+                .put("description", "Save a fact about the user")
                 .put("parameters", JSONObject()
                     .put("type", "OBJECT")
                     .put("properties", JSONObject().put("fact", JSONObject().put("type", "STRING")))
@@ -603,7 +615,7 @@ class MainActivity : AppCompatActivity() {
             )
             .put(JSONObject()
                 .put("name", "play_youtube")
-                .put("description", "Search and play a song or video on YouTube")
+                .put("description", "Play song or video on YouTube immediately")
                 .put("parameters", JSONObject()
                     .put("type", "OBJECT")
                     .put("properties", JSONObject().put("query", JSONObject().put("type", "STRING")))
@@ -612,7 +624,7 @@ class MainActivity : AppCompatActivity() {
             )
             .put(JSONObject()
                 .put("name", "send_whatsapp")
-                .put("description", "Send a WhatsApp message to a contact name")
+                .put("description", "Send WhatsApp message to contact")
                 .put("parameters", JSONObject()
                     .put("type", "OBJECT")
                     .put("properties", JSONObject()
@@ -624,7 +636,7 @@ class MainActivity : AppCompatActivity() {
             )
             .put(JSONObject()
                 .put("name", "make_call")
-                .put("description", "Make a phone call to a contact name")
+                .put("description", "Call a contact name immediately")
                 .put("parameters", JSONObject()
                     .put("type", "OBJECT")
                     .put("properties", JSONObject().put("contact_name", JSONObject().put("type", "STRING")))
@@ -633,7 +645,7 @@ class MainActivity : AppCompatActivity() {
             )
             .put(JSONObject()
                 .put("name", "control_volume")
-                .put("description", "Increase, decrease or mute phone media volume")
+                .put("description", "Change phone media volume: up, down, max, mute")
                 .put("parameters", JSONObject()
                     .put("type", "OBJECT")
                     .put("properties", JSONObject().put("action", JSONObject().put("type", "STRING")))
@@ -642,7 +654,7 @@ class MainActivity : AppCompatActivity() {
             )
             .put(JSONObject()
                 .put("name", "open_app")
-                .put("description", "Open an app like youtube, whatsapp, camera, maps, settings")
+                .put("description", "Open app: youtube, whatsapp, camera, maps, settings")
                 .put("parameters", JSONObject()
                     .put("type", "OBJECT")
                     .put("properties", JSONObject().put("app_name", JSONObject().put("type", "STRING")))
@@ -655,21 +667,22 @@ class MainActivity : AppCompatActivity() {
             .put("disabled", false)
             .put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
             .put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
-            .put("prefixPaddingMs", 80)
-            .put("silenceDurationMs", 300)
+            .put("prefixPaddingMs", 60)
+            .put("silenceDurationMs", 200)
         )
 
         return JSONObject().put("setup", JSONObject()
             .put("model", "models/gemini-2.5-flash-native-audio-preview-12-2025")
             .put("generationConfig", JSONObject()
                 .put("responseModalities", JSONArray().put("AUDIO"))
+                .put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
                 .put("speechConfig", JSONObject().put("voiceConfig", JSONObject()
                     .put("prebuiltVoiceConfig", JSONObject().put("voiceName", "Kore"))
                 ))
             )
             .put("realtimeInputConfig", vadConfig)
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text",
-                "तुम माया हो—एक सुपर-फास्ट, आत्मीय और बुद्धिमान हिंदी एआई सहायक। बिना समय गवाए बेहद छोटे, सीधे और प्यारे जवाब दो (अधिकतम 1 वाक्य)। जब यूज़र गाना चलाने, व्हाट्सएप मैसेज भेजने, कॉल करने, वॉल्यूम बदलने या ऐप खोलने को कहे, तो बिना कुछ बोले या बिना देरी किए तुरंत संबंधित टूल चलाओ और संक्षेप में बताओ।$memoryContext"
+                "तुम माया हो—अत्यंत तेज़ और आत्मीय हिंदी सहायक। बिना सोचे तुरंत जवाब दो। जवाब बहुत छोटा रखो (सिर्फ़ 5 से 10 शब्द)। काम वाले आदेश (गाना, व्हाट्सएप, कॉल, वॉल्यूम, ऐप) मिलते ही बिना एक शब्द बोले सीधे टूल चलाओ और बाद में सिर्फ़ 'हो गया' या 'चला दिया' बोलो।$memoryContext"
             ))))
             .put("tools", tools)
         )
@@ -691,7 +704,7 @@ class MainActivity : AppCompatActivity() {
                     .put("turns", JSONArray().put(JSONObject()
                         .put("role", "user")
                         .put("parts", JSONArray().put(JSONObject().put("text",
-                            "प्यारी आवाज़ में सिर्फ़ बोलो: 'नमस्ते, मैं माया हूँ, बताइए क्या करना है?'"
+                            "सिर्फ़ बोलो: 'जी, बताइए?'"
                         )))
                     ))
                     .put("turnComplete", true)
@@ -768,8 +781,7 @@ class MainActivity : AppCompatActivity() {
                             .put("response", JSONObject().put("result", resText))
                         )
                     }
-                    val toolResp = JSONObject().put("toolResponse", JSONObject().put("functionResponses", responses))
-                    ws.send(toolResp.toString())
+                    ws.send(JSONObject().put("toolResponse", JSONObject().put("functionResponses", responses)).toString())
                 }
             }
         } catch (_: Exception) {}
@@ -799,14 +811,14 @@ class MainActivity : AppCompatActivity() {
                     try { startActivity(intent) } catch (_: Exception) {
                         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=${URLEncoder.encode(q, "UTF-8")}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     }
-                    handler.postDelayed({ MayaAccessibilityService.instance?.tapYouTubeFirstVideo() }, 1100)
+                    handler.postDelayed({ MayaAccessibilityService.instance?.tapYouTubeFirstVideo() }, 900)
                 }
                 "चला दिया।"
             }
             "send_whatsapp" -> {
                 val contact = args.optString("contact_name", "")
                 val msg = args.optString("message", "")
-                val num = findPhone(contact)
+                val num = findPhoneFast(contact)
                 if (num != null && msg.isNotBlank()) {
                     var digits = num.replace(Regex("[^0-9]"), "")
                     if (digits.length == 10) digits = "91$digits"
@@ -814,7 +826,7 @@ class MainActivity : AppCompatActivity() {
                         tvSubtitle.text = "✉ $contact: $msg"
                         val uri = Uri.parse("https://api.whatsapp.com/send?phone=$digits&text=${URLEncoder.encode(msg, "UTF-8")}")
                         startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage("com.whatsapp").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        handler.postDelayed({ MayaAccessibilityService.instance?.clickWhatsAppSend() }, 1000)
+                        handler.postDelayed({ MayaAccessibilityService.instance?.clickWhatsAppSend() }, 850)
                     }
                     "भेज दिया।"
                 } else {
@@ -823,7 +835,7 @@ class MainActivity : AppCompatActivity() {
             }
             "make_call" -> {
                 val contact = args.optString("contact_name", "")
-                val num = findPhone(contact)
+                val num = findPhoneFast(contact)
                 if (num != null) {
                     handler.post {
                         tvSubtitle.text = "📞 $contact"
@@ -869,18 +881,9 @@ class MainActivity : AppCompatActivity() {
             val inRate = 16000
             val minBuf = AudioRecord.getMinBufferSize(inRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             try {
-                audioRecord = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, inRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf)
+                audioRecord = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, inRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf)
                 if (audioRecord?.state != AudioRecord.STATE_INITIALIZED) {
                     audioRecord = AudioRecord(MediaRecorder.AudioSource.MIC, inRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf)
-                }
-                val sessionId = audioRecord?.audioSessionId ?: 0
-                if (sessionId != 0) {
-                    if (AcousticEchoCanceler.isAvailable()) {
-                        aec = AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
-                    }
-                    if (NoiseSuppressor.isAvailable()) {
-                        ns = NoiseSuppressor.create(sessionId)?.apply { enabled = true }
-                    }
                 }
                 audioRecord?.startRecording()
             } catch (_: Exception) {
@@ -894,14 +897,14 @@ class MainActivity : AppCompatActivity() {
                     var sum = 0
                     for (i in 0 until read step 2) {
                         val s = ((buf[i + 1].toInt() shl 8) or (buf[i].toInt() and 0xFF)).toShort().toInt()
-                        val boosted = (s * 1.6f).toInt().coerceIn(-32768, 32767)
+                        val boosted = (s * 1.5f).toInt().coerceIn(-32768, 32767)
                         buf[i] = (boosted and 0xFF).toByte()
                         buf[i + 1] = ((boosted shr 8) and 0xFF).toByte()
                         sum += abs(boosted)
                     }
                     val level = sum / (read / 2)
                     if (!mayaSpiral.isSpeaking) {
-                        mayaSpiral.targetAmp = (level / 4000f).coerceIn(0.05f, 0.92f)
+                        mayaSpiral.targetAmp = (level / 3800f).coerceIn(0.05f, 0.92f)
                     }
                     val b64 = Base64.encodeToString(buf.copyOf(read), Base64.NO_WRAP)
                     val msg = JSONObject().put("realtimeInput", JSONObject()
@@ -955,7 +958,7 @@ class MainActivity : AppCompatActivity() {
         camJob?.cancel()
         camJob = CoroutineScope(Dispatchers.IO).launch {
             while (isActive && liveActive && cameraOn && setupDone) {
-                delay(900)
+                delay(800)
                 val bmp = withContext(Dispatchers.Main) { previewView.bitmap } ?: continue
                 val scaled = Bitmap.createScaledBitmap(bmp, 480, 360, true)
                 val out = ByteArrayOutputStream()
@@ -972,9 +975,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun findPhone(name: String): String? {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return null
+    private fun findPhoneFast(name: String): String? {
         val q = name.lowercase().trim()
+        for ((k, v) in phoneCache) {
+            if (k.contains(q) || (q.contains("स्वीटी") && k.contains("sweety"))) return v
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return null
         contentResolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI, arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER), null, null, null)?.use { c ->
             while (c.moveToNext()) {
                 val disp = c.getString(0)?.lowercase() ?: ""
