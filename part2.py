@@ -99,14 +99,13 @@ w("app/src/main/java/com/maya/handsfree/MainActivity.kt", r"""
 package com.maya.handsfree
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.media.*
-import android.media.audiofx.AcousticEchoCanceler
-import android.media.audiofx.NoiseSuppressor
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -126,6 +125,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.*
 import okhttp3.*
+import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -155,6 +155,8 @@ class MainActivity : AppCompatActivity() {
     private var camJob: Job? = null
 
     private var liveActive = false
+    private var setupDone = false
+    private var isModelSpeaking = false
     private var cameraOn = false
     private var useFrontCam = true
     private var cameraProvider: ProcessCameraProvider? = null
@@ -190,9 +192,7 @@ class MainActivity : AppCompatActivity() {
         mayaOrb.setOnClickListener {
             if (!liveActive) checkPermsAndStart()
         }
-        btnCamera.setOnClickListener {
-            toggleCamera()
-        }
+        btnCamera.setOnClickListener { toggleCamera() }
         btnSwitchCam.setOnClickListener {
             useFrontCam = !useFrontCam
             if (cameraOn) startCameraPreview()
@@ -226,11 +226,17 @@ class MainActivity : AppCompatActivity() {
 
     private fun startLive(apiKey: String) {
         liveActive = true
+        setupDone = false
+        isModelSpeaking = false
         btnToggleMaya.text = "माया बंद करें"
         btnToggleMaya.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#DC2626"))
         tvOrbIcon.text = "✨"
         tvStatus.text = "माया से जुड़ रही हूँ..."
         tvTranscript.text = ""
+
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        am.mode = AudioManager.MODE_NORMAL
+        am.isSpeakerphoneOn = true
 
         setupAudioPlayer()
         connectGeminiLive(apiKey)
@@ -238,6 +244,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun stopLive() {
         liveActive = false
+        setupDone = false
+        isModelSpeaking = false
         micJob?.cancel()
         camJob?.cancel()
         try { webSocket?.close(1000, "User stopped") } catch (_: Exception) {}
@@ -261,7 +269,7 @@ class MainActivity : AppCompatActivity() {
         audioTrack = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
             )
@@ -272,7 +280,7 @@ class MainActivity : AppCompatActivity() {
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build()
             )
-            .setBufferSizeInBytes(minBuf * 2)
+            .setBufferSizeInBytes(minBuf * 4)
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
         audioTrack?.play()
@@ -284,34 +292,25 @@ class MainActivity : AppCompatActivity() {
 
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
-                val setupJson = buildSetupJson()
-                ws.send(setupJson.toString())
-                handler.post {
-                    tvStatus.text = "🟢 लाइव जुड़ी हुई है — बोलिए!"
-                    log("माया: लाइव कनेक्शन जुड़ गया है। अब आप सीधे बात कर सकते हैं।")
-                }
-                startMicStreaming(ws)
-                if (cameraOn) startCameraStreaming(ws)
-
-                val hello = JSONObject().put("clientContent", JSONObject()
-                    .put("turns", JSONArray().put(JSONObject()
-                        .put("role", "user")
-                        .put("parts", JSONArray().put(JSONObject().put("text", "नमस्ते माया, अपना छोटा सा परिचय दो।")))
-                    ))
-                    .put("turnComplete", true)
-                )
-                ws.send(hello.toString())
+                handler.post { log("🔌 सर्वर से संपर्क हो गया, सेटअप भेज रही हूँ...") }
+                ws.send(buildSetupJson().toString())
             }
 
             override fun onMessage(ws: WebSocket, text: String) {
                 handleServerMessage(ws, text)
             }
 
+            override fun onMessage(ws: WebSocket, bytes: ByteString) {
+                handleServerMessage(ws, bytes.utf8())
+            }
+
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+                val code = response?.code ?: 0
+                val body = try { response?.body?.string() ?: "" } catch (_: Exception) { "" }
                 handler.post {
                     if (liveActive) {
-                        tvStatus.text = "कनेक्शन त्रुटि: ${t.localizedMessage}"
-                        log("त्रुटि: ${t.localizedMessage}")
+                        tvStatus.text = "कनेक्शन त्रुटि ($code)"
+                        log("❌ त्रुटि ($code): ${t.localizedMessage} $body")
                         stopLive()
                     }
                 }
@@ -320,7 +319,8 @@ class MainActivity : AppCompatActivity() {
             override fun onClosed(ws: WebSocket, code: Int, reason: String) {
                 handler.post {
                     if (liveActive) {
-                        tvStatus.text = "सेशन समाप्त ($reason)"
+                        tvStatus.text = "कनेक्शन बंद ($code)"
+                        log("⚠️ बंद हुआ ($code): $reason")
                         stopLive()
                     }
                 }
@@ -372,7 +372,7 @@ class MainActivity : AppCompatActivity() {
         ))
 
         return JSONObject().put("setup", JSONObject()
-            .put("model", "models/gemini-2.5-flash-native-audio-preview-09-2025")
+            .put("model", "models/gemini-2.5-flash-native-audio-preview-12-2025")
             .put("generationConfig", JSONObject()
                 .put("responseModalities", JSONArray().put("AUDIO"))
                 .put("speechConfig", JSONObject().put("voiceConfig", JSONObject()
@@ -380,7 +380,7 @@ class MainActivity : AppCompatActivity() {
                 ))
             )
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text",
-                "तुम माया हो—एक बेहद विनम्र, मधुर, जीवंत और आत्मीय हिंदी महिला सहायक। हमेशा स्वाभाविक बोलचाल की हिंदी में छोटे और प्यारे जवाब दो। अगर यूज़र कैमरा दिखाकर पूछे कि क्या दिख रहा है, तो जो फ्रेम में दिखे उसका सटीक और आत्मीय वर्णन करो। जब यूज़र गाना चलाने, व्हाट्सएप मैसेज भेजने, कॉल करने या ऐप खोलने को कहे, तो तुरंत संबंधित टूल चलाओ।"
+                "तुम माया हो—एक बेहद विनम्र, मधुर, जीवंत और आत्मीय हिंदी महिला सहायक। हमेशा स्वाभाविक बोलचाल की हिंदी में छोटे और प्यारे जवाब दो। अगर यूज़र कैमरा दिखाकर पूछे कि क्या दिख रहा है, तो जो फ्रेम में दिखे उसका सटीक वर्णन करो। जब यूज़र गाना चलाने, व्हाट्सएप मैसेज भेजने, कॉल करने या ऐप खोलने को कहे, तो तुरंत संबंधित टूल चलाओ।"
             ))))
             .put("tools", tools)
         )
@@ -390,9 +390,36 @@ class MainActivity : AppCompatActivity() {
         try {
             val obj = JSONObject(raw)
 
+            if (obj.has("setupComplete")) {
+                setupDone = true
+                handler.post {
+                    tvStatus.text = "🟢 लाइव सुन रही हूँ — बोलिए!"
+                    log("✅ माया तैयार है! अब बोलिए...")
+                }
+                startMicStreaming(ws)
+                if (cameraOn) startCameraStreaming(ws)
+
+                val hi = JSONObject().put("clientContent", JSONObject()
+                    .put("turns", JSONArray().put(JSONObject()
+                        .put("role", "user")
+                        .put("parts", JSONArray().put(JSONObject().put("text", "नमस्ते माया, बस एक छोटे वाक्य में कहो कि तुम सुन रही हो।")))
+                    ))
+                    .put("turnComplete", true)
+                )
+                ws.send(hi.toString())
+                return
+            }
+
+            if (obj.has("error")) {
+                val err = obj.getJSONObject("error").toString()
+                handler.post { log("❌ सर्वर एरर: $err") }
+                return
+            }
+
             if (obj.has("serverContent")) {
                 val sc = obj.getJSONObject("serverContent")
                 if (sc.optBoolean("interrupted", false)) {
+                    isModelSpeaking = false
                     try {
                         audioTrack?.pause()
                         audioTrack?.flush()
@@ -407,11 +434,13 @@ class MainActivity : AppCompatActivity() {
                             if (p.has("inlineData")) {
                                 val b64 = p.getJSONObject("inlineData").optString("data", "")
                                 if (b64.isNotEmpty()) {
+                                    isModelSpeaking = true
                                     val pcm = Base64.decode(b64, Base64.DEFAULT)
                                     audioTrack?.write(pcm, 0, pcm.size)
                                     handler.post {
-                                        mayaOrb.scaleX = 1.22f
-                                        mayaOrb.scaleY = 1.22f
+                                        tvStatus.text = "🗣️ माया बोल रही है..."
+                                        mayaOrb.scaleX = 1.24f
+                                        mayaOrb.scaleY = 1.24f
                                     }
                                 }
                             }
@@ -423,7 +452,9 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 if (sc.optBoolean("turnComplete", false)) {
+                    isModelSpeaking = false
                     handler.post {
+                        tvStatus.text = "🟢 लाइव सुन रही हूँ — बोलिए!"
                         mayaOrb.scaleX = 1f
                         mayaOrb.scaleY = 1f
                     }
@@ -523,14 +554,19 @@ class MainActivity : AppCompatActivity() {
         micJob = CoroutineScope(Dispatchers.IO).launch {
             val inRate = 16000
             val minBuf = AudioRecord.getMinBufferSize(inRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-            audioRecord = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, inRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf * 2)
-            val sessionId = audioRecord?.audioSessionId ?: 0
-            if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(sessionId)?.enabled = true
-            if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(sessionId)?.enabled = true
+            try {
+                audioRecord = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, inRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf * 2)
+                if (audioRecord?.state != AudioRecord.STATE_INITIALIZED) {
+                    audioRecord = AudioRecord(MediaRecorder.AudioSource.MIC, inRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf * 2)
+                }
+                audioRecord?.startRecording()
+            } catch (e: Exception) {
+                handler.post { log("माइक त्रुटि: ${e.localizedMessage}") }
+                return@launch
+            }
 
-            audioRecord?.startRecording()
             val buf = ByteArray(2048)
-            while (isActive && liveActive) {
+            while (isActive && liveActive && setupDone) {
                 val read = audioRecord?.read(buf, 0, buf.size) ?: 0
                 if (read > 0) {
                     var sum = 0
@@ -539,8 +575,8 @@ class MainActivity : AppCompatActivity() {
                         sum += abs(sample)
                     }
                     val level = sum / (read / 2)
-                    if (level > 400) {
-                        val s = 1f + (level / 12000f).coerceIn(0f, 0.35f)
+                    if (level > 300 && !isModelSpeaking) {
+                        val s = 1f + (level / 10000f).coerceIn(0f, 0.35f)
                         handler.post { mayaOrb.scaleX = s; mayaOrb.scaleY = s }
                     }
                     val b64 = Base64.encodeToString(buf.copyOf(read), Base64.NO_WRAP)
@@ -566,7 +602,7 @@ class MainActivity : AppCompatActivity() {
             cameraCard.visibility = View.VISIBLE
             btnCamera.text = "📷 बंद करें"
             startCameraPreview()
-            webSocket?.let { startCameraStreaming(it) }
+            if (setupDone) webSocket?.let { startCameraStreaming(it) }
         } else {
             stopCamera()
         }
@@ -596,7 +632,7 @@ class MainActivity : AppCompatActivity() {
     private fun startCameraStreaming(ws: WebSocket) {
         camJob?.cancel()
         camJob = CoroutineScope(Dispatchers.IO).launch {
-            while (isActive && liveActive && cameraOn) {
+            while (isActive && liveActive && cameraOn && setupDone) {
                 delay(1100)
                 val bmp = withContext(Dispatchers.Main) { previewView.bitmap } ?: continue
                 val scaled = Bitmap.createScaledBitmap(bmp, 480, 360, true)
