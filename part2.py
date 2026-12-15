@@ -92,7 +92,7 @@ class MayaSpiralView @JvmOverloads constructor(
         )
         canvas.drawRect(0f, 0f, w, h, bgPaint)
 
-        // 2. Flowing Cyan Light Waves Behind Profile (like the reference video)
+        // 2. Flowing Cyan Light Waves Behind Profile
         for (i in 0 until 8) {
             p1.reset()
             val yBase = cy - 85f * sc + i * 24f * sc
@@ -111,33 +111,28 @@ class MayaSpiralView @JvmOverloads constructor(
             canvas.drawPath(p1, wavePaint)
         }
 
-        // 3. Soft Ethereal Side-Profile Silhouette (Pure Luminous Light, No Scary Facial Lines)
+        // 3. Soft Ethereal Side-Profile Silhouette
         p2.reset()
-        // Flowing hair back curve
         p2.moveTo(cx - 64f * sc, cy + 125f * sc)
         p2.cubicTo(
             cx - 72f * sc, cy + 55f * sc,
             cx - 62f * sc, cy - 15f * sc,
             cx - 46f * sc, cy - 55f * sc + breathe
         )
-        // Crown of head
         p2.cubicTo(
             cx - 34f * sc, cy - 102f * sc + breathe,
             cx + 12f * sc, cy - 112f * sc + breathe,
             cx + 34f * sc, cy - 84f * sc + breathe
         )
-        // Smooth forehead & bridge of nose
         p2.cubicTo(
             cx + 42f * sc, cy - 72f * sc + breathe,
             cx + 42f * sc, cy - 58f * sc + breathe,
             cx + 41f * sc, cy - 50f * sc + breathe
         )
-        // Soft nose tip
-        p2.quadraticTo(
+        p2.quadTo(
             cx + 50f * sc, cy - 41f * sc + breathe,
             cx + 41f * sc, cy - 36f * sc + breathe
         )
-        // Soft lips & chin curve
         p2.cubicTo(
             cx + 45f * sc, cy - 30f * sc + breathe,
             cx + 44f * sc, cy - 22f * sc + breathe,
@@ -148,7 +143,6 @@ class MayaSpiralView @JvmOverloads constructor(
             cx + 18f * sc, cy - 2f * sc + breathe,
             cx + 12f * sc, cy + 8f * sc + breathe
         )
-        // Neck & shoulder slope
         p2.cubicTo(
             cx + 10f * sc, cy + 32f * sc,
             cx + 34f * sc, cy + 52f * sc,
