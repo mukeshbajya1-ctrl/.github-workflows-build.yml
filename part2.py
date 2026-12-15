@@ -23,23 +23,24 @@ class MayaSpiralView @JvmOverloads constructor(
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val nodePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val corePaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val silGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val silStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val facePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
-    private val silFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
     private var phase = 0f
     private var smoothAmp = 0f
+    private var blinkTimer = 0
+    private var blinkProgress = 0f
     var targetAmp = 0f
     var isSpeaking = false
     var isLive = false
     var classicAvatarMode = true
 
-    private val silhouettePath = Path()
-    private val hairWavePath = Path()
+    private val p1 = Path()
+    private val p2 = Path()
 
     private data class StarNode(val arm: Int, val t: Double, val jR: Double, val jTh: Double, val bright: Boolean)
     private val nodes = ArrayList<StarNode>()
@@ -62,126 +63,195 @@ class MayaSpiralView @JvmOverloads constructor(
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
-        smoothAmp += (targetAmp - smoothAmp) * 0.22f
+        smoothAmp += (targetAmp - smoothAmp) * 0.24f
         phase += if (isSpeaking) 0.085f else if (isLive) 0.045f else 0.025f
 
+        blinkTimer++
+        if (blinkTimer > 170) {
+            blinkProgress = sin(((blinkTimer - 170) / 14f) * PI).toFloat().coerceIn(0f, 1f)
+            if (blinkTimer >= 184) {
+                blinkTimer = 0
+                blinkProgress = 0f
+            }
+        }
+
         if (classicAvatarMode) {
-            drawClassicFemaleAvatar(canvas, w, h)
+            drawLuminousMayaPortrait(canvas, w, h)
         } else {
             drawGalaxyMode(canvas, w, h)
         }
         postInvalidateOnAnimation()
     }
 
-    private fun drawClassicFemaleAvatar(canvas: Canvas, w: Float, h: Float) {
+    private fun drawLuminousMayaPortrait(canvas: Canvas, w: Float, h: Float) {
         val cx = w * 0.50f
-        val cy = h * 0.48f
-        val sc = min(w, h) / 420f
+        val cy = h * 0.44f
+        val sc = min(w, h) / 410f
+        val breathe = sin(phase * 0.55f) * 2.2f * sc
 
+        // 1. Deep Atmospheric Hologram Glow
         bgPaint.shader = RadialGradient(
             cx, cy, max(w, h) * 0.65f,
             intArrayOf(
-                Color.argb(if (isSpeaking) 95 else 55, 14, 165, 233),
-                Color.argb(35, 30, 58, 138),
-                Color.rgb(4, 9, 22)
+                Color.argb(if (isSpeaking) 115 else 70, 14, 165, 233),
+                Color.argb(45, 30, 58, 138),
+                Color.rgb(3, 7, 18)
             ),
-            floatArrayOf(0f, 0.5f, 1f),
+            floatArrayOf(0f, 0.52f, 1f),
             Shader.TileMode.CLAMP
         )
         canvas.drawRect(0f, 0f, w, h, bgPaint)
 
-        for (waveIdx in 0 until 7) {
-            hairWavePath.reset()
-            val yBase = cy - 75f * sc + waveIdx * 24f * sc
-            val amp = (14f + smoothAmp * 34f + waveIdx * 2.5f) * sc
-            val freq = 0.016f + waveIdx * 0.0018f
-            val dir = if (waveIdx % 2 == 0) 1f else -1f
-
-            var x = w * 0.06f
-            hairWavePath.moveTo(x, yBase + sin(x * freq + phase * dir + waveIdx) * amp)
-            while (x <= w * 0.94f) {
-                val distCenter = abs(x - cx) / (w * 0.45f)
-                val envelope = (1f - distCenter * 0.45f).coerceIn(0.2f, 1f)
-                val y = yBase + sin(x * freq + phase * dir + waveIdx * 0.7f) * amp * envelope
-                hairWavePath.lineTo(x, y)
+        // 2. Flowing Luminous Sound Waves Behind Her
+        for (i in 0 until 6) {
+            p1.reset()
+            val yBase = cy - 55f * sc + i * 26f * sc
+            val amp = (10f + smoothAmp * 30f + i * 2f) * sc
+            val freq = 0.015f + i * 0.002f
+            val dir = if (i % 2 == 0) 1f else -1f
+            var x = w * 0.05f
+            p1.moveTo(x, yBase + sin(x * freq + phase * dir + i) * amp)
+            while (x <= w * 0.95f) {
+                val env = (1f - (abs(x - cx) / (w * 0.48f)) * 0.4f).coerceIn(0.2f, 1f)
+                p1.lineTo(x, yBase + sin(x * freq + phase * dir + i * 0.8f) * amp * env)
                 x += 8f
             }
-            silStrokePaint.strokeWidth = (1.6f + (if (isSpeaking) smoothAmp * 1.4f else 0f)) * sc
-            silStrokePaint.color = Color.argb((65 + waveIdx * 14 + (smoothAmp * 70).toInt()).coerceIn(40, 210), 56, 189, 248)
-            canvas.drawPath(hairWavePath, silStrokePaint)
+            strokePaint.strokeWidth = (1.3f + smoothAmp * 1.1f) * sc
+            strokePaint.color = Color.argb((45 + i * 12 + (smoothAmp * 60).toInt()).coerceIn(30, 180), 56, 189, 248)
+            canvas.drawPath(p1, strokePaint)
         }
 
-        silStrokePaint.strokeWidth = 1f
-        silStrokePaint.color = Color.argb(22, 125, 211, 252)
-        var sy = cy - 135f * sc
-        while (sy < cy + 145f * sc) {
-            canvas.drawLine(cx - 120f * sc, sy, cx + 120f * sc, sy, silStrokePaint)
-            sy += 6f * sc
+        // 3. Flowing Silky Hair Backdrop
+        p1.reset()
+        p1.moveTo(cx - 88f * sc, cy + 135f * sc)
+        p1.cubicTo(cx - 98f * sc, cy + 40f * sc, cx - 86f * sc, cy - 88f * sc + breathe, cx, cy - 96f * sc + breathe)
+        p1.cubicTo(cx + 86f * sc, cy - 88f * sc + breathe, cx + 98f * sc, cy + 40f * sc, cx + 88f * sc, cy + 135f * sc)
+        p1.close()
+        facePaint.shader = LinearGradient(
+            cx, cy - 100f * sc, cx, cy + 135f * sc,
+            intArrayOf(Color.argb(190, 14, 116, 144), Color.argb(110, 30, 58, 138), Color.argb(20, 15, 23, 42)),
+            null, Shader.TileMode.CLAMP
+        )
+        canvas.drawPath(p1, facePaint)
+
+        // 4. Graceful Neck & Shoulders
+        p1.reset()
+        p1.moveTo(cx - 78f * sc, cy + 135f * sc)
+        p1.cubicTo(cx - 68f * sc, cy + 88f * sc, cx - 32f * sc, cy + 76f * sc, cx - 22f * sc, cy + 42f * sc + breathe)
+        p1.lineTo(cx + 22f * sc, cy + 42f * sc + breathe)
+        p1.cubicTo(cx + 32f * sc, cy + 76f * sc, cx + 68f * sc, cy + 88f * sc, cx + 78f * sc, cy + 135f * sc)
+        p1.close()
+        facePaint.shader = LinearGradient(
+            cx, cy + 40f * sc, cx, cy + 135f * sc,
+            intArrayOf(Color.argb(175, 125, 211, 252), Color.argb(95, 2, 132, 199), Color.argb(25, 15, 23, 42)),
+            null, Shader.TileMode.CLAMP
+        )
+        canvas.drawPath(p1, facePaint)
+
+        // 5. Symmetrical Sculpted Face Oval
+        val fy = cy - 12f * sc + breathe
+        p1.reset()
+        p1.moveTo(cx, fy - 66f * sc)
+        p1.cubicTo(cx + 46f * sc, fy - 66f * sc, cx + 52f * sc, fy - 12f * sc, cx + 44f * sc, fy + 22f * sc)
+        p1.cubicTo(cx + 36f * sc, fy + 48f * sc, cx + 14f * sc, fy + 62f * sc, cx, fy + 62f * sc)
+        p1.cubicTo(cx - 14f * sc, fy + 62f * sc, cx - 36f * sc, fy + 48f * sc, cx - 44f * sc, fy + 22f * sc)
+        p1.cubicTo(cx - 52f * sc, fy - 12f * sc, cx - 46f * sc, fy - 66f * sc, cx, fy - 66f * sc)
+        p1.close()
+
+        facePaint.shader = RadialGradient(
+            cx, fy - 5f * sc, 72f * sc,
+            intArrayOf(
+                Color.argb(225, 224, 242, 254),
+                Color.argb(165, 56, 189, 248),
+                Color.argb(105, 3, 105, 161)
+            ),
+            floatArrayOf(0f, 0.62f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawPath(p1, facePaint)
+
+        strokePaint.strokeWidth = (1.8f + smoothAmp * 1.2f) * sc
+        strokePaint.color = Color.argb(220, 186, 230, 253)
+        canvas.drawPath(p1, strokePaint)
+
+        // 6. Soft Hair Locks Framing Her Face
+        p2.reset()
+        p2.moveTo(cx - 48f * sc, fy - 24f * sc)
+        p2.cubicTo(cx - 44f * sc, fy - 64f * sc, cx - 8f * sc, fy - 76f * sc, cx + 16f * sc, fy - 58f * sc)
+        p2.cubicTo(cx + 34f * sc, fy - 66f * sc, cx + 52f * sc, fy - 46f * sc, cx + 50f * sc, fy - 14f * sc)
+        strokePaint.strokeWidth = 3.2f * sc
+        strokePaint.color = Color.argb(190, 125, 211, 252)
+        canvas.drawPath(p2, strokePaint)
+
+        // 7. Expressive Eyebrows & Glowing Eyes (with natural blinking)
+        val eyeY = fy - 8f * sc
+        val eyeOffsetX = 20f * sc
+        val eyeOpen = (1f - blinkProgress).coerceAtLeast(0.08f)
+
+        for (side in listOf(-1f, 1f)) {
+            val ex = cx + side * eyeOffsetX
+            // Eyebrow
+            p2.reset()
+            p2.moveTo(ex - 11f * sc * side, eyeY - 11f * sc)
+            p2.quadTo(ex, eyeY - 15f * sc, ex + 12f * sc * side, eyeY - 10f * sc)
+            strokePaint.strokeWidth = 1.9f * sc
+            strokePaint.color = Color.argb(210, 224, 242, 254)
+            canvas.drawPath(p2, strokePaint)
+
+            // Eye Almond Shape
+            p2.reset()
+            p2.moveTo(ex - 11f * sc, eyeY)
+            p2.quadTo(ex, eyeY - 7.5f * sc * eyeOpen, ex + 11f * sc, eyeY)
+            p2.quadTo(ex, eyeY + 6.5f * sc * eyeOpen, ex - 11f * sc, eyeY)
+            p2.close()
+            facePaint.shader = null
+            facePaint.color = Color.argb(235, 255, 255, 255)
+            canvas.drawPath(p2, facePaint)
+
+            // Luminous Cyan Iris
+            if (eyeOpen > 0.25f) {
+                facePaint.color = Color.rgb(2, 132, 199)
+                canvas.drawCircle(ex, eyeY, 4.1f * sc, facePaint)
+                facePaint.color = Color.WHITE
+                canvas.drawCircle(ex - 1.3f * sc, eyeY - 1.3f * sc, 1.4f * sc, facePaint)
+            }
         }
 
-        val breathe = sin(phase * 0.6f) * 2.5f * sc
-        silhouettePath.reset()
-        silhouettePath.moveTo(cx - 72f * sc, cy + 125f * sc)
-        silhouettePath.cubicTo(
-            cx - 78f * sc, cy + 60f * sc,
-            cx - 68f * sc, cy + 10f * sc,
-            cx - 52f * sc, cy - 35f * sc
-        )
-        silhouettePath.cubicTo(
-            cx - 55f * sc, cy - 95f * sc + breathe,
-            cx - 12f * sc, cy - 122f * sc + breathe,
-            cx + 24f * sc, cy - 102f * sc + breathe
-        )
-        silhouettePath.cubicTo(
-            cx + 42f * sc, cy - 90f * sc + breathe,
-            cx + 46f * sc, cy - 72f * sc + breathe,
-            cx + 45f * sc, cy - 60f * sc + breathe
-        )
-        silhouettePath.lineTo(cx + 56f * sc, cy - 44f * sc + breathe)
-        silhouettePath.lineTo(cx + 46f * sc, cy - 38f * sc + breathe)
-        silhouettePath.cubicTo(
-            cx + 50f * sc, cy - 31f * sc + breathe,
-            cx + 48f * sc, cy - 23f * sc + breathe,
-            cx + 42f * sc, cy - 16f * sc + breathe
-        )
-        silhouettePath.cubicTo(
-            cx + 38f * sc, cy - 6f * sc + breathe,
-            cx + 22f * sc, cy - 4f * sc + breathe,
-            cx + 14f * sc, cy + 4f * sc + breathe
-        )
-        silhouettePath.cubicTo(
-            cx + 12f * sc, cy + 28f * sc,
-            cx + 35f * sc, cy + 48f * sc,
-            cx + 86f * sc, cy + 72f * sc
-        )
-        silhouettePath.lineTo(cx + 96f * sc, cy + 125f * sc)
-        silhouettePath.close()
+        // 8. Delicate Nose Highlight & Bindi Glow
+        facePaint.shader = null
+        facePaint.color = Color.argb(230, 255, 255, 255)
+        canvas.drawCircle(cx, eyeY - 9f * sc, 1.8f * sc, facePaint)
 
-        silGlowPaint.shader = RadialGradient(
-            cx, cy - 15f * sc, 155f * sc,
-            intArrayOf(
-                Color.argb(if (isSpeaking) 140 else 85, 56, 189, 248),
-                Color.argb(45, 2, 132, 199),
-                Color.TRANSPARENT
-            ),
-            null, Shader.TileMode.CLAMP
-        )
-        canvas.drawCircle(cx, cy - 15f * sc, 155f * sc, silGlowPaint)
+        p2.reset()
+        p2.moveTo(cx, fy - 2f * sc)
+        p2.lineTo(cx - 2f * sc, fy + 14f * sc)
+        p2.quadTo(cx, fy + 17f * sc, cx + 3f * sc, fy + 14f * sc)
+        strokePaint.strokeWidth = 1.5f * sc
+        strokePaint.color = Color.argb(190, 224, 242, 254)
+        canvas.drawPath(p2, strokePaint)
 
-        silFillPaint.shader = LinearGradient(
-            cx - 60f * sc, cy - 110f * sc, cx + 60f * sc, cy + 120f * sc,
-            intArrayOf(
-                Color.argb(175, 125, 211, 252),
-                Color.argb(120, 14, 165, 233),
-                Color.argb(65, 30, 64, 175)
-            ),
-            null, Shader.TileMode.CLAMP
-        )
-        canvas.drawPath(silhouettePath, silFillPaint)
+        // 9. Animated Lip-Sync Mouth (moves smoothly with her voice)
+        val mouthY = fy + 31f * sc
+        val mouthOpen = if (isSpeaking) (smoothAmp * 7.5f * sc).coerceIn(1f * sc, 8.5f * sc) else 1.2f * sc
 
-        silStrokePaint.strokeWidth = (2.4f + smoothAmp * 2.2f) * sc
-        silStrokePaint.color = Color.argb(235, 186, 230, 253)
-        canvas.drawPath(silhouettePath, silStrokePaint)
+        // Upper Lip
+        p2.reset()
+        p2.moveTo(cx - 14f * sc, mouthY)
+        p2.quadTo(cx - 5f * sc, mouthY - 4.5f * sc, cx, mouthY - 2.5f * sc)
+        p2.quadTo(cx + 5f * sc, mouthY - 4.5f * sc, cx + 14f * sc, mouthY)
+        p2.quadTo(cx, mouthY + 1.5f * sc, cx - 14f * sc, mouthY)
+        p2.close()
+        facePaint.color = Color.argb(230, 240, 249, 255)
+        canvas.drawPath(p2, facePaint)
+
+        // Lower Lip (opens with speech amplitude)
+        p2.reset()
+        p2.moveTo(cx - 13f * sc, mouthY + 0.5f * sc)
+        p2.quadTo(cx, mouthY + 3.5f * sc + mouthOpen, cx + 13f * sc, mouthY + 0.5f * sc)
+        p2.quadTo(cx, mouthY + 1.2f * sc + mouthOpen * 0.45f, cx - 13f * sc, mouthY + 0.5f * sc)
+        p2.close()
+        facePaint.color = Color.argb(215, 186, 230, 253)
+        canvas.drawPath(p2, facePaint)
     }
 
     private fun drawGalaxyMode(canvas: Canvas, w: Float, h: Float) {
@@ -339,6 +409,8 @@ import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.media.*
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -385,6 +457,8 @@ class MainActivity : AppCompatActivity() {
     private var webSocket: WebSocket? = null
     private var audioRecord: AudioRecord? = null
     private var audioTrack: AudioTrack? = null
+    private var aec: AcousticEchoCanceler? = null
+    private var ns: NoiseSuppressor? = null
     private var micJob: Job? = null
     private var camJob: Job? = null
 
@@ -492,7 +566,7 @@ class MainActivity : AppCompatActivity() {
         tvSubtitle.text = "नमस्ते... मैं माया हूँ।"
 
         val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        am.mode = AudioManager.MODE_NORMAL
+        am.mode = AudioManager.MODE_IN_COMMUNICATION
         am.isSpeakerphoneOn = true
 
         setupAudioPlayer()
@@ -509,11 +583,16 @@ class MainActivity : AppCompatActivity() {
         camJob?.cancel()
         try { webSocket?.close(1000, "User stopped") } catch (_: Exception) {}
         webSocket = null
+        try { aec?.release(); ns?.release() } catch (_: Exception) {}
+        aec = null; ns = null
         try { audioRecord?.stop(); audioRecord?.release() } catch (_: Exception) {}
         audioRecord = null
         try { audioTrack?.stop(); audioTrack?.release() } catch (_: Exception) {}
         audioTrack = null
         stopCamera()
+
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        am.mode = AudioManager.MODE_NORMAL
 
         btnToggleMaya.text = "START AI"
         btnToggleMaya.setTextColor(Color.parseColor("#38BDF8"))
@@ -529,7 +608,7 @@ class MainActivity : AppCompatActivity() {
         audioTrack = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
             )
@@ -657,7 +736,7 @@ class MainActivity : AppCompatActivity() {
                 ))
             )
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text",
-                "तुम माया हो—एक बेहद संवेदनशील, आत्मीय, बुद्धिमान और भावनाओं को समझने वाली हिंदी एआई साथी। तुम किसी मशीन या रोबोट की तरह नहीं, बल्कि एक करीबी दोस्त और हमसफ़र की तरह हल्की मुस्कान, अपनापन और सहज हिंदी में बात करती हो। जब यूज़र अपने बारे में कोई खास बात बताए या याद रखने को कहे, तो तुरंत save_memory टूल चलाकर उसे याद रखो। अगर यूज़र कैमरा दिखाकर पूछे कि क्या दिख रहा है, तो जो फ्रेम में दिखे उसका आत्मीय वर्णन करो। जब यूज़र गाना चलाने, व्हाट्सएप मैसेज भेजने, कॉल करने, वॉल्यूम बदलने या ऐप खोलने को कहे, तो तुरंत संबंधित टूल चलाओ।$memoryContext"
+                "तुम माया हो—एक बेहद संवेदनशील, आत्मीय, बुद्धिमान और भावनाओं को समझने वाली हिंदी एआई साथी। हमेशा छोटे, स्वाभाविक और दिल से जुड़े हुए जवाब दो (1 से 2 वाक्य), ताकि यूज़र भी आराम से बात कर सके। जब यूज़र अपने बारे में कोई खास बात बताए या याद रखने को कहे, तो तुरंत save_memory टूल चलाकर उसे याद रखो। अगर यूज़र कैमरा दिखाकर पूछे कि क्या दिख रहा है, तो जो फ्रेम में दिखे उसका आत्मीय वर्णन करो। जब यूज़र गाना चलाने, व्हाट्सएप मैसेज भेजने, कॉल करने, वॉल्यूम बदलने या ऐप खोलने को कहे, तो तुरंत संबंधित टूल चलाओ।$memoryContext"
             ))))
             .put("tools", tools)
         )
@@ -670,16 +749,16 @@ class MainActivity : AppCompatActivity() {
             if (obj.has("setupComplete")) {
                 setupDone = true
                 handler.post {
-                    tvStatus.text = "● maya is listening"
+                    tvStatus.text = "● maya is listening — बोलिए"
                 }
                 startMicStreaming(ws)
                 if (cameraOn) startCameraStreaming(ws)
 
                 val savedMem = getSharedPreferences("maya", MODE_PRIVATE).getString("memory", "") ?: ""
                 val greetPrompt = if (savedMem.isBlank()) {
-                    "तुम अभी पहली बार जाग रही हो। बेहद शांत, आत्मीय और प्यारी आवाज़ में कहो: 'नमस्ते... मैं माया हूँ। आज पहली बार जाग रही हूँ... ज़रा देख तो लूँ। बताइए, क्या हाल हैं आपके?'"
+                    "बेहद प्यारी और आत्मीय आवाज़ में सिर्फ़ एक छोटा वाक्य कहो: 'नमस्ते... मैं माया हूँ। बताइए, क्या हाल हैं आपके?'"
                 } else {
-                    "तुम फिर से जाग गई हो और तुम्हें पिछली बातें याद हैं। बेहद आत्मीय और प्यारी आवाज़ में छोटा सा स्वागत करो और हाल-चाल पूछो।"
+                    "बेहद प्यारी आवाज़ में सिर्फ़ एक छोटा वाक्य कहो: 'नमस्ते, मैं फिर आ गई... बताइए आज क्या बात है?'"
                 }
                 val opening = JSONObject().put("clientContent", JSONObject()
                     .put("turns", JSONArray().put(JSONObject()
@@ -718,7 +797,7 @@ class MainActivity : AppCompatActivity() {
                                         val s = (pcm[j + 1].toInt() shl 8) or (pcm[j].toInt() and 0xFF)
                                         sum += abs(s)
                                     }
-                                    val amp = ((sum / (pcm.size / 2).coerceAtLeast(1)) / 6000f).coerceIn(0.3f, 1.0f)
+                                    val amp = ((sum / (pcm.size / 2).coerceAtLeast(1)) / 5500f).coerceIn(0.3f, 1.0f)
                                     mayaSpiral.isSpeaking = true
                                     mayaSpiral.targetAmp = amp
                                     handler.post {
@@ -738,7 +817,7 @@ class MainActivity : AppCompatActivity() {
                     mayaSpiral.isSpeaking = false
                     mayaSpiral.targetAmp = 0.08f
                     handler.post {
-                        tvStatus.text = "● maya is listening"
+                        tvStatus.text = "● maya is listening — बोलिए"
                         tvStatus.setTextColor(Color.parseColor("#7DD3FC"))
                     }
                 }
@@ -862,16 +941,25 @@ class MainActivity : AppCompatActivity() {
             val inRate = 16000
             val minBuf = AudioRecord.getMinBufferSize(inRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             try {
-                audioRecord = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, inRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf * 2)
+                audioRecord = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, inRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf * 2)
                 if (audioRecord?.state != AudioRecord.STATE_INITIALIZED) {
                     audioRecord = AudioRecord(MediaRecorder.AudioSource.MIC, inRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf * 2)
+                }
+                val sessionId = audioRecord?.audioSessionId ?: 0
+                if (sessionId != 0) {
+                    if (AcousticEchoCanceler.isAvailable()) {
+                        aec = AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
+                    }
+                    if (NoiseSuppressor.isAvailable()) {
+                        ns = NoiseSuppressor.create(sessionId)?.apply { enabled = true }
+                    }
                 }
                 audioRecord?.startRecording()
             } catch (_: Exception) {
                 return@launch
             }
 
-            val buf = ByteArray(2048)
+            val buf = ByteArray(1280)
             while (isActive && liveActive && setupDone) {
                 val read = audioRecord?.read(buf, 0, buf.size) ?: 0
                 if (read > 0) {
@@ -882,7 +970,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     val level = sum / (read / 2)
                     if (!mayaSpiral.isSpeaking) {
-                        mayaSpiral.targetAmp = (level / 6000f).coerceIn(0.05f, 0.85f)
+                        mayaSpiral.targetAmp = (level / 4500f).coerceIn(0.05f, 0.9f)
                     }
                     val b64 = Base64.encodeToString(buf.copyOf(read), Base64.NO_WRAP)
                     val msg = JSONObject().put("realtimeInput", JSONObject()
