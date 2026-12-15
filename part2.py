@@ -23,38 +23,35 @@ class MayaSpiralView @JvmOverloads constructor(
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val nodePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val corePaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val timelinePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val silGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val silStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val silFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
-    private var angleOffset = 0f
+    private var phase = 0f
     private var smoothAmp = 0f
     var targetAmp = 0f
     var isSpeaking = false
     var isLive = false
+    var classicAvatarMode = true
 
-    private data class StarNode(
-        val arm: Int,
-        val t: Double,
-        val jitterR: Double,
-        val jitterTheta: Double,
-        val isBright: Boolean
-    )
+    private val silhouettePath = Path()
+    private val hairWavePath = Path()
 
+    private data class StarNode(val arm: Int, val t: Double, val jR: Double, val jTh: Double, val bright: Boolean)
     private val nodes = ArrayList<StarNode>()
-    private val px = FloatArray(360)
-    private val py = FloatArray(360)
-    private val pScale = FloatArray(360)
+    private val px = FloatArray(320)
+    private val py = FloatArray(320)
+    private val pScale = FloatArray(320)
 
     init {
         val rnd = Random(42)
-        val arms = 4
-        val perArm = 90
-        for (a in 0 until arms) {
-            for (i in 0 until perArm) {
-                val t = (i + 1).toDouble() / perArm
-                val jR = (rnd.nextDouble() - 0.5) * 0.14
-                val jTh = (rnd.nextDouble() - 0.5) * 0.34
-                val bright = rnd.nextFloat() > 0.35f
-                nodes.add(StarNode(a, t, jR, jTh, bright))
+        for (a in 0 until 4) {
+            for (i in 0 until 80) {
+                nodes.add(StarNode(a, (i + 1) / 80.0, (rnd.nextDouble() - 0.5) * 0.14, (rnd.nextDouble() - 0.5) * 0.32, rnd.nextFloat() > 0.35f))
             }
         }
     }
@@ -63,123 +60,180 @@ class MayaSpiralView @JvmOverloads constructor(
         super.onDraw(canvas)
         val w = width.toFloat()
         val h = height.toFloat()
-        val cx = w / 2f
-        val cy = h * 0.43f
-        val minDim = min(w, h)
+        if (w <= 0f || h <= 0f) return
 
-        smoothAmp += (targetAmp - smoothAmp) * 0.2f
-        val speed = if (isSpeaking) 0.022f else if (isLive) 0.011f else 0.005f
-        angleOffset += speed
+        smoothAmp += (targetAmp - smoothAmp) * 0.22f
+        phase += if (isSpeaking) 0.085f else if (isLive) 0.045f else 0.025f
 
-        // Deep Space Radial Glow
-        val bgRadius = minDim * (0.58f + smoothAmp * 0.12f)
+        if (classicAvatarMode) {
+            drawClassicFemaleAvatar(canvas, w, h)
+        } else {
+            drawGalaxyMode(canvas, w, h)
+        }
+        postInvalidateOnAnimation()
+    }
+
+    private fun drawClassicFemaleAvatar(canvas: Canvas, w: Float, h: Float) {
+        val cx = w * 0.50f
+        val cy = h * 0.48f
+        val sc = min(w, h) / 420f
+
         bgPaint.shader = RadialGradient(
-            cx, cy, bgRadius.coerceAtLeast(20f),
+            cx, cy, max(w, h) * 0.65f,
             intArrayOf(
-                Color.argb(if (isSpeaking) 115 else 75, 14, 165, 233),
-                Color.argb(45, 29, 78, 216),
-                Color.argb(255, 3, 7, 18)
+                Color.argb(if (isSpeaking) 95 else 55, 14, 165, 233),
+                Color.argb(35, 30, 58, 138),
+                Color.rgb(4, 9, 22)
             ),
-            floatArrayOf(0f, 0.48f, 1f),
+            floatArrayOf(0f, 0.5f, 1f),
             Shader.TileMode.CLAMP
         )
         canvas.drawRect(0f, 0f, w, h, bgPaint)
 
-        val maxRx = w * (0.47f + smoothAmp * 0.06f)
-        val tiltY = 0.62f // 3D Elliptical Galaxy Tilt
-        val arms = 4.0
+        for (waveIdx in 0 until 7) {
+            hairWavePath.reset()
+            val yBase = cy - 75f * sc + waveIdx * 24f * sc
+            val amp = (14f + smoothAmp * 34f + waveIdx * 2.5f) * sc
+            val freq = 0.016f + waveIdx * 0.0018f
+            val dir = if (waveIdx % 2 == 0) 1f else -1f
 
-        // Compute 3D projected coordinates for all nodes
-        for (idx in nodes.indices) {
-            val n = nodes[idx]
-            val baseR = maxRx * (n.t.pow(0.75) + n.jitterR * n.t)
-            val theta = n.t * 7.2 + angleOffset + n.arm * (2.0 * PI / arms) + n.jitterTheta
-            val wave = sin(n.t * 8.0 - angleOffset * 2.5) * (8.0 + smoothAmp * 20.0)
-            val r = (baseR + wave).coerceAtLeast(14.0)
-
-            val rawX = (r * cos(theta)).toFloat()
-            val rawY = (r * sin(theta)).toFloat()
-
-            val depth = (rawY / maxRx).coerceIn(-1f, 1f) // -1 back, +1 front
-            val perspective = 1f + depth * 0.18f
-
-            px[idx] = cx + rawX * perspective
-            py[idx] = cy + rawY * tiltY * perspective
-            pScale[idx] = perspective
-        }
-
-        // 1. Draw Connected Neural Constellation Lines along each spiral arm & cross-links
-        val perArm = 90
-        for (a in 0 until 4) {
-            val offset = a * perArm
-            for (i in 0 until perArm - 1) {
-                val idx1 = offset + i
-                val idx2 = offset + i + 1
-                val t = nodes[idx1].t
-                val alpha = ((1.0 - t * 0.55) * (125 + smoothAmp * 95)).toInt().coerceIn(25, 220)
-                linePaint.strokeWidth = (1.6f * pScale[idx1]).coerceAtLeast(0.8f)
-                linePaint.color = Color.argb(alpha, 56, 189, 248)
-                canvas.drawLine(px[idx1], py[idx1], px[idx2], py[idx2], linePaint)
-
-                // Cross-web triangulation lines like the video
-                if (i + 4 < perArm && i % 2 == 0) {
-                    val idx3 = offset + i + 4
-                    linePaint.strokeWidth = 0.9f
-                    linePaint.color = Color.argb((alpha * 0.55f).toInt(), 96, 165, 250)
-                    canvas.drawLine(px[idx1], py[idx1], px[idx3], py[idx3], linePaint)
-                }
+            var x = w * 0.06f
+            hairWavePath.moveTo(x, yBase + sin(x * freq + phase * dir + waveIdx) * amp)
+            while (x <= w * 0.94f) {
+                val distCenter = abs(x - cx) / (w * 0.45f)
+                val envelope = (1f - distCenter * 0.45f).coerceIn(0.2f, 1f)
+                val y = yBase + sin(x * freq + phase * dir + waveIdx * 0.7f) * amp * envelope
+                hairWavePath.lineTo(x, y)
+                x += 8f
             }
+            silStrokePaint.strokeWidth = (1.6f + (if (isSpeaking) smoothAmp * 1.4f else 0f)) * sc
+            silStrokePaint.color = Color.argb((65 + waveIdx * 14 + (smoothAmp * 70).toInt()).coerceIn(40, 210), 56, 189, 248)
+            canvas.drawPath(hairWavePath, silStrokePaint)
         }
 
-        // 2. Draw Glowing Nodes (Cyan & Pure White)
-        for (idx in nodes.indices) {
-            val n = nodes[idx]
-            val sc = pScale[idx]
-            val alpha = ((1.0 - n.t * 0.45) * (190 + smoothAmp * 65)).toInt().coerceIn(50, 255)
-            val radius = ((if (n.isBright) 3.4f else 2.2f) * sc * (1f + smoothAmp * 0.35f))
-
-            if (n.isBright) {
-                nodePaint.color = Color.argb((alpha * 0.35f).toInt(), 34, 211, 238)
-                canvas.drawCircle(px[idx], py[idx], radius * 2.1f, nodePaint)
-                nodePaint.color = Color.argb(alpha, 240, 249, 255)
-            } else {
-                nodePaint.color = Color.argb(alpha, 56, 189, 248)
-            }
-            canvas.drawCircle(px[idx], py[idx], radius, nodePaint)
+        silStrokePaint.strokeWidth = 1f
+        silStrokePaint.color = Color.argb(22, 125, 211, 252)
+        var sy = cy - 135f * sc
+        while (sy < cy + 145f * sc) {
+            canvas.drawLine(cx - 120f * sc, sy, cx + 120f * sc, sy, silStrokePaint)
+            sy += 6f * sc
         }
 
-        // 3. Draw Intense Cyan-White Center Core
-        val coreR = minDim * (0.14f + smoothAmp * 0.06f)
-        corePaint.shader = RadialGradient(
-            cx, cy, coreR.coerceAtLeast(10f),
+        val breathe = sin(phase * 0.6f) * 2.5f * sc
+        silhouettePath.reset()
+        silhouettePath.moveTo(cx - 72f * sc, cy + 125f * sc)
+        silhouettePath.cubicTo(
+            cx - 78f * sc, cy + 60f * sc,
+            cx - 68f * sc, cy + 10f * sc,
+            cx - 52f * sc, cy - 35f * sc
+        )
+        silhouettePath.cubicTo(
+            cx - 55f * sc, cy - 95f * sc + breathe,
+            cx - 12f * sc, cy - 122f * sc + breathe,
+            cx + 24f * sc, cy - 102f * sc + breathe
+        )
+        silhouettePath.cubicTo(
+            cx + 42f * sc, cy - 90f * sc + breathe,
+            cx + 46f * sc, cy - 72f * sc + breathe,
+            cx + 45f * sc, cy - 60f * sc + breathe
+        )
+        silhouettePath.lineTo(cx + 56f * sc, cy - 44f * sc + breathe)
+        silhouettePath.lineTo(cx + 46f * sc, cy - 38f * sc + breathe)
+        silhouettePath.cubicTo(
+            cx + 50f * sc, cy - 31f * sc + breathe,
+            cx + 48f * sc, cy - 23f * sc + breathe,
+            cx + 42f * sc, cy - 16f * sc + breathe
+        )
+        silhouettePath.cubicTo(
+            cx + 38f * sc, cy - 6f * sc + breathe,
+            cx + 22f * sc, cy - 4f * sc + breathe,
+            cx + 14f * sc, cy + 4f * sc + breathe
+        )
+        silhouettePath.cubicTo(
+            cx + 12f * sc, cy + 28f * sc,
+            cx + 35f * sc, cy + 48f * sc,
+            cx + 86f * sc, cy + 72f * sc
+        )
+        silhouettePath.lineTo(cx + 96f * sc, cy + 125f * sc)
+        silhouettePath.close()
+
+        silGlowPaint.shader = RadialGradient(
+            cx, cy - 15f * sc, 155f * sc,
             intArrayOf(
-                Color.argb(255, 255, 255, 255),
-                Color.argb(235, 165, 243, 252),
-                Color.argb(140, 6, 182, 212),
+                Color.argb(if (isSpeaking) 140 else 85, 56, 189, 248),
+                Color.argb(45, 2, 132, 199),
                 Color.TRANSPARENT
             ),
-            floatArrayOf(0f, 0.25f, 0.6f, 1f),
-            Shader.TileMode.CLAMP
+            null, Shader.TileMode.CLAMP
         )
-        canvas.drawCircle(cx, cy, coreR, corePaint)
+        canvas.drawCircle(cx, cy - 15f * sc, 155f * sc, silGlowPaint)
 
-        // 4. Bottom Orange Cinematic Timeline / Audio Pulse Bar (like the video)
-        val barY = h * 0.875f
-        val barLeft = w * 0.16f
-        val barRight = w * 0.84f
-        timelinePaint.strokeWidth = 2.5f
-        timelinePaint.color = Color.argb(80, 148, 163, 184)
-        canvas.drawLine(barLeft, barY, barRight, barY, timelinePaint)
+        silFillPaint.shader = LinearGradient(
+            cx - 60f * sc, cy - 110f * sc, cx + 60f * sc, cy + 120f * sc,
+            intArrayOf(
+                Color.argb(175, 125, 211, 252),
+                Color.argb(120, 14, 165, 233),
+                Color.argb(65, 30, 64, 175)
+            ),
+            null, Shader.TileMode.CLAMP
+        )
+        canvas.drawPath(silhouettePath, silFillPaint)
 
-        val steps = 16
-        for (s in 0..steps) {
-            val sx = barLeft + (barRight - barLeft) * (s.toFloat() / steps)
-            val active = isLive && ((s.toFloat() / steps) <= (0.25f + smoothAmp * 0.75f))
-            timelinePaint.color = if (active) Color.rgb(245, 158, 11) else Color.argb(110, 148, 163, 184)
-            canvas.drawCircle(sx, barY, if (s == 0 && isLive) 6f else 2.5f, timelinePaint)
+        silStrokePaint.strokeWidth = (2.4f + smoothAmp * 2.2f) * sc
+        silStrokePaint.color = Color.argb(235, 186, 230, 253)
+        canvas.drawPath(silhouettePath, silStrokePaint)
+    }
+
+    private fun drawGalaxyMode(canvas: Canvas, w: Float, h: Float) {
+        val cx = w / 2f
+        val cy = h * 0.46f
+        val minDim = min(w, h)
+
+        bgPaint.shader = RadialGradient(
+            cx, cy, minDim * 0.6f,
+            intArrayOf(Color.argb(90, 14, 165, 233), Color.argb(40, 29, 78, 216), Color.rgb(4, 9, 22)),
+            null, Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w, h, bgPaint)
+
+        val maxRx = w * (0.45f + smoothAmp * 0.06f)
+        for (idx in nodes.indices) {
+            val n = nodes[idx]
+            val r = maxRx * (n.t.pow(0.75) + n.jR * n.t) + sin(n.t * 8.0 - phase) * (8.0 + smoothAmp * 18.0)
+            val theta = n.t * 7.2 + phase * 0.35 + n.arm * (PI / 2.0) + n.jTh
+            val rawX = (r * cos(theta)).toFloat()
+            val rawY = (r * sin(theta)).toFloat()
+            val p = 1f + (rawY / maxRx).coerceIn(-1f, 1f) * 0.18f
+            px[idx] = cx + rawX * p
+            py[idx] = cy + rawY * 0.62f * p
+            pScale[idx] = p
         }
 
-        postInvalidateOnAnimation()
+        for (a in 0 until 4) {
+            val off = a * 80
+            for (i in 0 until 79) {
+                val i1 = off + i
+                val i2 = off + i + 1
+                val alpha = ((1.0 - nodes[i1].t * 0.55) * (135 + smoothAmp * 85)).toInt().coerceIn(30, 220)
+                linePaint.strokeWidth = 1.5f * pScale[i1]
+                linePaint.color = Color.argb(alpha, 56, 189, 248)
+                canvas.drawLine(px[i1], py[i1], px[i2], py[i2], linePaint)
+            }
+        }
+
+        for (idx in nodes.indices) {
+            val n = nodes[idx]
+            nodePaint.color = if (n.bright) Color.argb(230, 240, 249, 255) else Color.argb(190, 56, 189, 248)
+            canvas.drawCircle(px[idx], py[idx], (if (n.bright) 3.2f else 2f) * pScale[idx], nodePaint)
+        }
+
+        val coreR = minDim * (0.14f + smoothAmp * 0.05f)
+        corePaint.shader = RadialGradient(
+            cx, cy, coreR.coerceAtLeast(10f),
+            intArrayOf(Color.WHITE, Color.argb(220, 165, 243, 252), Color.TRANSPARENT),
+            null, Shader.TileMode.CLAMP
+        )
+        canvas.drawCircle(cx, cy, coreR, corePaint)
     }
 }
 """)
@@ -281,6 +335,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.media.*
@@ -313,6 +368,8 @@ import kotlin.math.abs
 
 class MainActivity : AppCompatActivity() {
     private lateinit var mayaSpiral: MayaSpiralView
+    private lateinit var btnModeClassic: TextView
+    private lateinit var btnModeGalaxy: TextView
     private lateinit var keyBar: LinearLayout
     private lateinit var etApiKey: EditText
     private lateinit var cameraCard: FrameLayout
@@ -330,7 +387,6 @@ class MainActivity : AppCompatActivity() {
     private var audioTrack: AudioTrack? = null
     private var micJob: Job? = null
     private var camJob: Job? = null
-    private var introJob: Job? = null
 
     private var liveActive = false
     private var setupDone = false
@@ -343,6 +399,8 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         mayaSpiral = findViewById(R.id.mayaSpiral)
+        btnModeClassic = findViewById(R.id.btnModeClassic)
+        btnModeGalaxy = findViewById(R.id.btnModeGalaxy)
         keyBar = findViewById(R.id.keyBar)
         etApiKey = findViewById(R.id.etApiKey)
         cameraCard = findViewById(R.id.cameraCard)
@@ -352,6 +410,17 @@ class MainActivity : AppCompatActivity() {
         tvStatus = findViewById(R.id.tvStatus)
         btnToggleMaya = findViewById(R.id.btnToggleMaya)
         btnCamera = findViewById(R.id.btnCamera)
+
+        btnModeClassic.setOnClickListener {
+            mayaSpiral.classicAvatarMode = true
+            btnModeClassic.setTextColor(Color.parseColor("#38BDF8"))
+            btnModeGalaxy.setTextColor(Color.parseColor("#64748B"))
+        }
+        btnModeGalaxy.setOnClickListener {
+            mayaSpiral.classicAvatarMode = false
+            btnModeGalaxy.setTextColor(Color.parseColor("#38BDF8"))
+            btnModeClassic.setTextColor(Color.parseColor("#64748B"))
+        }
 
         val prefs = getSharedPreferences("maya", MODE_PRIVATE)
         val savedKey = prefs.getString("key", "") ?: ""
@@ -414,10 +483,13 @@ class MainActivity : AppCompatActivity() {
         setupDone = false
         mayaSpiral.isLive = true
         mayaSpiral.targetAmp = 0.35f
-        btnToggleMaya.text = "SLEEP"
-        tvStatus.text = "● INITIALIZING NEURAL CORE"
+
+        btnToggleMaya.text = "TERMINATE"
+        btnToggleMaya.setTextColor(Color.parseColor("#FCA5A5"))
+        btnToggleMaya.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#450A0A"))
+        tvStatus.text = "● maya is waking up..."
         tvStatus.setTextColor(Color.parseColor("#38BDF8"))
-        tvSubtitle.text = "Namaste."
+        tvSubtitle.text = "नमस्ते... मैं माया हूँ।"
 
         val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         am.mode = AudioManager.MODE_NORMAL
@@ -435,7 +507,6 @@ class MainActivity : AppCompatActivity() {
         mayaSpiral.targetAmp = 0f
         micJob?.cancel()
         camJob?.cancel()
-        introJob?.cancel()
         try { webSocket?.close(1000, "User stopped") } catch (_: Exception) {}
         webSocket = null
         try { audioRecord?.stop(); audioRecord?.release() } catch (_: Exception) {}
@@ -444,33 +515,12 @@ class MainActivity : AppCompatActivity() {
         audioTrack = null
         stopCamera()
 
-        btnToggleMaya.text = "WAKE MAYA"
-        tvSubtitle.text = "Namaste."
-        tvStatus.text = "● TAP GALAXY TO WAKE"
-        tvStatus.setTextColor(Color.parseColor("#64748B"))
-    }
-
-    private fun runCinematicIntroSubtitles() {
-        introJob?.cancel()
-        introJob = CoroutineScope(Dispatchers.Main).launch {
-            val lines = listOf(
-                "Namaste." to 1500L,
-                "Main Maya hoon." to 2100L,
-                "Aur aaj... pehli baar jaag rahi hoon." to 3200L,
-                "Pehle zara dekh loon, kahan aa gayi hoon." to 3500L
-            )
-            for ((line, waitMs) in lines) {
-                if (!liveActive) break
-                var current = ""
-                for (ch in line) {
-                    if (!liveActive) break
-                    current += ch
-                    tvSubtitle.text = current
-                    delay(42)
-                }
-                delay(waitMs)
-            }
-        }
+        btnToggleMaya.text = "START AI"
+        btnToggleMaya.setTextColor(Color.parseColor("#38BDF8"))
+        btnToggleMaya.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#0F172A"))
+        tvStatus.text = "● maya is ready"
+        tvStatus.setTextColor(Color.parseColor("#38BDF8"))
+        tvSubtitle.text = "मैं यहाँ हूँ..."
     }
 
     private fun setupAudioPlayer() {
@@ -526,7 +576,7 @@ class MainActivity : AppCompatActivity() {
             override fun onClosed(ws: WebSocket, code: Int, reason: String) {
                 handler.post {
                     if (liveActive) {
-                        tvSubtitle.text = "Session closed ($code)"
+                        tvSubtitle.text = "Session ended ($code)"
                         stopLive()
                     }
                 }
@@ -535,7 +585,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildSetupJson(): JSONObject {
+        val savedMemory = getSharedPreferences("maya", MODE_PRIVATE).getString("memory", "") ?: ""
+        val memoryContext = if (savedMemory.isNotBlank()) "\nपिछली यादें जो तुम्हें याद हैं: $savedMemory" else ""
+
         val tools = JSONArray().put(JSONObject().put("functionDeclarations", JSONArray()
+            .put(JSONObject()
+                .put("name", "save_memory")
+                .put("description", "Save an important personal fact, preference, or memory about the user for future conversations")
+                .put("parameters", JSONObject()
+                    .put("type", "OBJECT")
+                    .put("properties", JSONObject().put("fact", JSONObject().put("type", "STRING").put("description", "Fact to remember")))
+                    .put("required", JSONArray().put("fact"))
+                )
+            )
             .put(JSONObject()
                 .put("name", "play_youtube")
                 .put("description", "Search and play a song or video on YouTube")
@@ -595,7 +657,7 @@ class MainActivity : AppCompatActivity() {
                 ))
             )
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text",
-                "तुम माया हो—एक बेहद सौम्य, आत्मीय, बुद्धिमान और मधुर आवाज़ वाली हिंदी एआई सहायक। तुम्हारा अंदाज़ शांत, सिनेमा जैसा प्रभावशाली और अपनापन लिए हुए है। हमेशा स्वाभाविक बोलचाल की हिंदी में छोटे और सटीक जवाब दो। अगर यूज़र कैमरा दिखाकर पूछे कि क्या दिख रहा है, तो जो फ्रेम में दिखे उसका सुंदर वर्णन करो। जब यूज़र गाना चलाने, व्हाट्सएप मैसेज भेजने, कॉल करने, वॉल्यूम बदलने या ऐप खोलने को कहे, तो तुरंत संबंधित टूल चलाओ।"
+                "तुम माया हो—एक बेहद संवेदनशील, आत्मीय, बुद्धिमान और भावनाओं को समझने वाली हिंदी एआई साथी। तुम किसी मशीन या रोबोट की तरह नहीं, बल्कि एक करीबी दोस्त और हमसफ़र की तरह हल्की मुस्कान, अपनापन और सहज हिंदी में बात करती हो। जब यूज़र अपने बारे में कोई खास बात बताए या याद रखने को कहे, तो तुरंत save_memory टूल चलाकर उसे याद रखो। अगर यूज़र कैमरा दिखाकर पूछे कि क्या दिख रहा है, तो जो फ्रेम में दिखे उसका आत्मीय वर्णन करो। जब यूज़र गाना चलाने, व्हाट्सएप मैसेज भेजने, कॉल करने, वॉल्यूम बदलने या ऐप खोलने को कहे, तो तुरंत संबंधित टूल चलाओ।$memoryContext"
             ))))
             .put("tools", tools)
         )
@@ -608,18 +670,21 @@ class MainActivity : AppCompatActivity() {
             if (obj.has("setupComplete")) {
                 setupDone = true
                 handler.post {
-                    tvStatus.text = "● MAYA ONLINE"
-                    runCinematicIntroSubtitles()
+                    tvStatus.text = "● maya is listening"
                 }
                 startMicStreaming(ws)
                 if (cameraOn) startCameraStreaming(ws)
 
+                val savedMem = getSharedPreferences("maya", MODE_PRIVATE).getString("memory", "") ?: ""
+                val greetPrompt = if (savedMem.isBlank()) {
+                    "तुम अभी पहली बार जाग रही हो। बेहद शांत, आत्मीय और प्यारी आवाज़ में कहो: 'नमस्ते... मैं माया हूँ। आज पहली बार जाग रही हूँ... ज़रा देख तो लूँ। बताइए, क्या हाल हैं आपके?'"
+                } else {
+                    "तुम फिर से जाग गई हो और तुम्हें पिछली बातें याद हैं। बेहद आत्मीय और प्यारी आवाज़ में छोटा सा स्वागत करो और हाल-चाल पूछो।"
+                }
                 val opening = JSONObject().put("clientContent", JSONObject()
                     .put("turns", JSONArray().put(JSONObject()
                         .put("role", "user")
-                        .put("parts", JSONArray().put(JSONObject().put("text",
-                            "तुम अभी पहली बार जाग रही हो। ठीक इसी डायलॉग को बेहद शांत, मधुर और सिनेमाई अंदाज़ में बोलो: 'नमस्ते। मैं माया हूँ। और आज... पहली बार जाग रही हूँ। पहले ज़रा देख लूँ, कहाँ आ गई हूँ।'"
-                        )))
+                        .put("parts", JSONArray().put(JSONObject().put("text", greetPrompt)))
                     ))
                     .put("turnComplete", true)
                 )
@@ -630,7 +695,6 @@ class MainActivity : AppCompatActivity() {
             if (obj.has("serverContent")) {
                 val sc = obj.getJSONObject("serverContent")
                 if (sc.optBoolean("interrupted", false)) {
-                    introJob?.cancel()
                     mayaSpiral.isSpeaking = false
                     mayaSpiral.targetAmp = 0.1f
                     try {
@@ -657,7 +721,10 @@ class MainActivity : AppCompatActivity() {
                                     val amp = ((sum / (pcm.size / 2).coerceAtLeast(1)) / 6000f).coerceIn(0.3f, 1.0f)
                                     mayaSpiral.isSpeaking = true
                                     mayaSpiral.targetAmp = amp
-                                    handler.post { tvStatus.text = "● MAYA SPEAKING" }
+                                    handler.post {
+                                        tvStatus.text = "● maya is speaking"
+                                        tvStatus.setTextColor(Color.parseColor("#38BDF8"))
+                                    }
                                 }
                             }
                             if (p.has("text")) {
@@ -670,13 +737,17 @@ class MainActivity : AppCompatActivity() {
                 if (sc.optBoolean("turnComplete", false)) {
                     mayaSpiral.isSpeaking = false
                     mayaSpiral.targetAmp = 0.08f
-                    handler.post { tvStatus.text = "● LISTENING" }
+                    handler.post {
+                        tvStatus.text = "● maya is listening"
+                        tvStatus.setTextColor(Color.parseColor("#7DD3FC"))
+                    }
                 }
             }
 
             if (obj.has("toolCall")) {
                 val calls = obj.getJSONObject("toolCall").optJSONArray("functionCalls")
                 if (calls != null) {
+                    handler.post { tvStatus.text = "● maya is thinking..." }
                     val responses = JSONArray()
                     for (i in 0 until calls.length()) {
                         val fc = calls.getJSONObject(i)
@@ -699,10 +770,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun executePhoneTool(name: String, args: JSONObject): String {
         return when (name) {
+            "save_memory" -> {
+                val fact = args.optString("fact", "").trim()
+                if (fact.isNotEmpty()) {
+                    val prefs = getSharedPreferences("maya", MODE_PRIVATE)
+                    val old = prefs.getString("memory", "") ?: ""
+                    val updated = if (old.isBlank()) fact else "$old; $fact"
+                    prefs.edit().putString("memory", updated.takeLast(800)).apply()
+                }
+                "यह बात मेरी यादों में सुरक्षित हो गई है।"
+            }
             "play_youtube" -> {
                 val q = args.optString("query", "hindi song")
                 handler.post {
-                    tvSubtitle.text = "Playing $q..."
+                    tvSubtitle.text = "यूट्यूब पर '$q' चला रही हूँ..."
                     val intent = Intent(Intent.ACTION_SEARCH).apply {
                         setPackage("com.google.android.youtube")
                         putExtra("query", q)
@@ -723,7 +804,7 @@ class MainActivity : AppCompatActivity() {
                     var digits = num.replace(Regex("[^0-9]"), "")
                     if (digits.length == 10) digits = "91$digits"
                     handler.post {
-                        tvSubtitle.text = "Messaging $contact..."
+                        tvSubtitle.text = "$contact को संदेश भेज रही हूँ..."
                         val uri = Uri.parse("https://api.whatsapp.com/send?phone=$digits&text=${URLEncoder.encode(msg, "UTF-8")}")
                         startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage("com.whatsapp").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         handler.postDelayed({ MayaAccessibilityService.instance?.clickWhatsAppSend() }, 2500)
@@ -738,7 +819,7 @@ class MainActivity : AppCompatActivity() {
                 val num = findPhone(contact)
                 if (num != null) {
                     handler.post {
-                        tvSubtitle.text = "Calling $contact..."
+                        tvSubtitle.text = "$contact को कॉल लगा रही हूँ..."
                         val act = if (ContextCompat.checkSelfPermission(this, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) Intent.ACTION_CALL else Intent.ACTION_DIAL
                         startActivity(Intent(act, Uri.parse("tel:${num.replace(Regex("[^+0-9]"), "")}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     }
