@@ -103,6 +103,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -130,6 +133,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.Locale
+import kotlin.math.abs
 
 class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var etApiKey: EditText
@@ -143,6 +147,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var tts: TextToSpeech? = null
     private var active = false
     private var speaking = false
+    private var bargeInJob: Job? = null
     private val handler = Handler(Looper.getMainLooper())
     private val client = OkHttpClient()
 
@@ -167,9 +172,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         findViewById<Button>(R.id.btnAccessibility).setOnClickListener {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
-        val toggleAction = { if (!active) startCheck() else stopMaya() }
-        btnToggleMaya.setOnClickListener { toggleAction() }
-        mayaOrb.setOnClickListener { toggleAction() }
+        btnToggleMaya.setOnClickListener {
+            if (!active) startCheck() else stopMaya()
+        }
+        mayaOrb.setOnClickListener {
+            if (!active) startCheck()
+            else if (speaking) interruptAndListen()
+            else listen()
+        }
     }
 
     private fun startCheck() {
@@ -195,6 +205,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun stopMaya() {
         active = false; speaking = false
+        bargeInJob?.cancel()
         btnToggleMaya.text = "माया शुरू करें"
         btnToggleMaya.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#0284C7"))
         tvOrbIcon.text = "🎙️"
@@ -203,8 +214,59 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         sr?.destroy(); sr = null; tts?.stop()
     }
 
+    private fun interruptAndListen() {
+        bargeInJob?.cancel()
+        tts?.stop()
+        speaking = false
+        mayaOrb.scaleX = 1.15f; mayaOrb.scaleY = 1.15f
+        handler.postDelayed({ listen() }, 120)
+    }
+
+    private fun startBargeInMonitor() {
+        bargeInJob?.cancel()
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+        bargeInJob = CoroutineScope(Dispatchers.IO).launch {
+            delay(650)
+            val rate = 16000
+            val minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            if (minBuf <= 0) return@launch
+            var rec: AudioRecord? = null
+            try {
+                rec = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf)
+                if (rec.state != AudioRecord.STATE_INITIALIZED) return@launch
+                rec.startRecording()
+                val buf = ShortArray(minBuf)
+                var loudHits = 0
+                while (isActive && active && speaking) {
+                    val read = rec.read(buf, 0, buf.size)
+                    if (read > 0) {
+                        var sum = 0L
+                        for (i in 0 until read) sum += abs(buf[i].toInt())
+                        val avg = sum / read
+                        if (avg > 2600) {
+                            loudHits++
+                            if (loudHits >= 2) {
+                                withContext(Dispatchers.Main) {
+                                    if (active && speaking) interruptAndListen()
+                                }
+                                break
+                            }
+                        } else {
+                            loudHits = 0
+                        }
+                    }
+                    delay(80)
+                }
+            } catch (_: Exception) {
+            } finally {
+                try { rec?.stop(); rec?.release() } catch (_: Exception) {}
+            }
+        }
+    }
+
     private fun listen() {
         if (!active || speaking) return
+        bargeInJob?.cancel()
         handler.post {
             try {
                 sr?.destroy()
@@ -218,13 +280,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     }
                     override fun onBufferReceived(b: ByteArray?) {}
                     override fun onEndOfSpeech() { mayaOrb.scaleX = 1f; mayaOrb.scaleY = 1f }
-                    override fun onError(e: Int) { if (active && !speaking) handler.postDelayed({ listen() }, 400) }
+                    override fun onError(e: Int) { if (active && !speaking) handler.postDelayed({ listen() }, 350) }
                     override fun onPartialResults(b: Bundle?) {}
                     override fun onEvent(t: Int, b: Bundle?) {}
                     override fun onResults(b: Bundle?) {
                         val txt = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim() ?: ""
                         if (txt.isNotBlank()) { log("आप: $txt"); process(txt) }
-                        else if (active && !speaking) handler.postDelayed({ listen() }, 300)
+                        else if (active && !speaking) handler.postDelayed({ listen() }, 250)
                     }
                 })
                 val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -232,7 +294,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
                 }
                 sr?.startListening(i)
-            } catch (_: Exception) { handler.postDelayed({ listen() }, 1000) }
+            } catch (_: Exception) { handler.postDelayed({ listen() }, 800) }
         }
     }
 
@@ -382,8 +444,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun say(msg: String) {
         if (!active) return
         speaking = true
-        tvStatus.text = "माया बोल रही है..."
+        sr?.destroy(); sr = null
+        tvStatus.text = "माया बोल रही है... (बीच में बोलें)"
         tts?.speak(msg, TextToSpeech.QUEUE_FLUSH, null, "M")
+        startBargeInMonitor()
     }
     private fun log(s: String) {
         tvTranscript.text = "${tvTranscript.text}\n\n$s".trim()
@@ -409,8 +473,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             tts?.setSpeechRate(0.95f)
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(u: String?) {}
-                override fun onDone(u: String?) { speaking = false; if (active) handler.postDelayed({ listen() }, 300) }
-                override fun onError(u: String?) { speaking = false; if (active) handler.postDelayed({ listen() }, 300) }
+                override fun onDone(u: String?) {
+                    bargeInJob?.cancel()
+                    speaking = false
+                    if (active) handler.postDelayed({ listen() }, 250)
+                }
+                override fun onError(u: String?) {
+                    bargeInJob?.cancel()
+                    speaking = false
+                    if (active) handler.postDelayed({ listen() }, 250)
+                }
             })
         }
     }
