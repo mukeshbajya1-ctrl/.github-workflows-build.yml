@@ -102,10 +102,11 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
 import android.graphics.Color
-import android.media.AudioFormat
-import android.media.AudioRecord
-import android.media.MediaRecorder
+import android.media.*
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -113,55 +114,66 @@ import android.os.Looper
 import android.provider.ContactsContract
 import android.provider.MediaStore
 import android.provider.Settings
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
-import android.speech.tts.Voice
+import android.util.Base64
 import android.view.View
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.*
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.*
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.net.URLEncoder
-import java.util.Locale
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
-class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
+class MainActivity : AppCompatActivity() {
     private lateinit var etApiKey: EditText
+    private lateinit var cameraCard: FrameLayout
+    private lateinit var previewView: PreviewView
+    private lateinit var btnSwitchCam: Button
     private lateinit var mayaOrb: View
     private lateinit var tvOrbIcon: TextView
     private lateinit var tvStatus: TextView
     private lateinit var btnToggleMaya: Button
+    private lateinit var btnCamera: Button
     private lateinit var tvTranscript: TextView
     private lateinit var scrollChat: ScrollView
-    private var sr: SpeechRecognizer? = null
-    private var tts: TextToSpeech? = null
-    private var active = false
-    private var speaking = false
-    private var bargeInJob: Job? = null
+
     private val handler = Handler(Looper.getMainLooper())
-    private val client = OkHttpClient()
+    private val client = OkHttpClient.Builder().readTimeout(0, TimeUnit.MILLISECONDS).build()
+    private var webSocket: WebSocket? = null
+    private var audioRecord: AudioRecord? = null
+    private var audioTrack: AudioTrack? = null
+    private var micJob: Job? = null
+    private var camJob: Job? = null
+
+    private var liveActive = false
+    private var cameraOn = false
+    private var useFrontCam = true
+    private var cameraProvider: ProcessCameraProvider? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+
         etApiKey = findViewById(R.id.etApiKey)
+        cameraCard = findViewById(R.id.cameraCard)
+        previewView = findViewById(R.id.previewView)
+        btnSwitchCam = findViewById(R.id.btnSwitchCam)
         mayaOrb = findViewById(R.id.mayaOrb)
         tvOrbIcon = findViewById(R.id.tvOrbIcon)
         tvStatus = findViewById(R.id.tvStatus)
         btnToggleMaya = findViewById(R.id.btnToggleMaya)
+        btnCamera = findViewById(R.id.btnCamera)
         tvTranscript = findViewById(R.id.tvTranscript)
         scrollChat = findViewById(R.id.scrollChat)
-        tts = TextToSpeech(this, this, "com.google.android.tts")
 
         val prefs = getSharedPreferences("maya", MODE_PRIVATE)
         etApiKey.setText(prefs.getString("key", ""))
@@ -173,248 +185,432 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
         btnToggleMaya.setOnClickListener {
-            if (!active) startCheck() else stopMaya()
+            if (!liveActive) checkPermsAndStart() else stopLive()
         }
         mayaOrb.setOnClickListener {
-            if (!active) startCheck()
-            else if (speaking) interruptAndListen()
-            else listen()
+            if (!liveActive) checkPermsAndStart()
+        }
+        btnCamera.setOnClickListener {
+            toggleCamera()
+        }
+        btnSwitchCam.setOnClickListener {
+            useFrontCam = !useFrontCam
+            if (cameraOn) startCameraPreview()
         }
     }
 
-    private fun startCheck() {
-        val perms = arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE)
+    private fun checkPermsAndStart() {
+        val key = etApiKey.text.toString().trim()
+        if (key.isBlank()) {
+            Toast.makeText(this, "पहले ऊपर अपनी Gemini API Key डालकर SAVE दबाएं", Toast.LENGTH_LONG).show()
+            return
+        }
+        val perms = arrayOf(
+            Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.CAMERA,
+            Manifest.permission.READ_CONTACTS,
+            Manifest.permission.CALL_PHONE
+        )
         val miss = perms.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
-        if (miss.isNotEmpty()) ActivityCompat.requestPermissions(this, miss.toTypedArray(), 101)
-        else startMaya()
+        if (miss.isNotEmpty()) ActivityCompat.requestPermissions(this, miss.toTypedArray(), 202)
+        else startLive(key)
     }
 
     override fun onRequestPermissionsResult(req: Int, p: Array<out String>, res: IntArray) {
         super.onRequestPermissionsResult(req, p, res)
-        if (req == 101 && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startMaya()
+        if (req == 202 && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            val key = etApiKey.text.toString().trim()
+            if (key.isNotBlank()) startLive(key)
+        }
     }
 
-    private fun startMaya() {
-        active = true
+    private fun startLive(apiKey: String) {
+        liveActive = true
         btnToggleMaya.text = "माया बंद करें"
         btnToggleMaya.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#DC2626"))
         tvOrbIcon.text = "✨"
+        tvStatus.text = "माया से जुड़ रही हूँ..."
         tvTranscript.text = ""
-        say("जी, मैं माया हूँ। बताइए, मैं आपकी क्या मदद करूँ?")
+
+        setupAudioPlayer()
+        connectGeminiLive(apiKey)
     }
 
-    private fun stopMaya() {
-        active = false; speaking = false
-        bargeInJob?.cancel()
+    private fun stopLive() {
+        liveActive = false
+        micJob?.cancel()
+        camJob?.cancel()
+        try { webSocket?.close(1000, "User stopped") } catch (_: Exception) {}
+        webSocket = null
+        try { audioRecord?.stop(); audioRecord?.release() } catch (_: Exception) {}
+        audioRecord = null
+        try { audioTrack?.stop(); audioTrack?.release() } catch (_: Exception) {}
+        audioTrack = null
+        stopCamera()
+
         btnToggleMaya.text = "माया शुरू करें"
         btnToggleMaya.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#0284C7"))
         tvOrbIcon.text = "🎙️"
         mayaOrb.animate().scaleX(1f).scaleY(1f).setDuration(200).start()
-        tvStatus.text = "माया रुकी हुई है"
-        sr?.destroy(); sr = null; tts?.stop()
+        tvStatus.text = "लाइव सेशन बंद है"
     }
 
-    private fun interruptAndListen() {
-        bargeInJob?.cancel()
-        tts?.stop()
-        speaking = false
-        mayaOrb.scaleX = 1.15f; mayaOrb.scaleY = 1.15f
-        handler.postDelayed({ listen() }, 120)
+    private fun setupAudioPlayer() {
+        val outRate = 24000
+        val minBuf = AudioTrack.getMinBufferSize(outRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        audioTrack = AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(outRate)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+            )
+            .setBufferSizeInBytes(minBuf * 2)
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .build()
+        audioTrack?.play()
     }
 
-    private fun startBargeInMonitor() {
-        bargeInJob?.cancel()
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
-        bargeInJob = CoroutineScope(Dispatchers.IO).launch {
-            delay(650)
-            val rate = 16000
-            val minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-            if (minBuf <= 0) return@launch
-            var rec: AudioRecord? = null
-            try {
-                rec = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf)
-                if (rec.state != AudioRecord.STATE_INITIALIZED) return@launch
-                rec.startRecording()
-                val buf = ShortArray(minBuf)
-                var loudHits = 0
-                while (isActive && active && speaking) {
-                    val read = rec.read(buf, 0, buf.size)
-                    if (read > 0) {
-                        var sum = 0L
-                        for (i in 0 until read) sum += abs(buf[i].toInt())
-                        val avg = sum / read
-                        if (avg > 2600) {
-                            loudHits++
-                            if (loudHits >= 2) {
-                                withContext(Dispatchers.Main) {
-                                    if (active && speaking) interruptAndListen()
+    private fun connectGeminiLive(apiKey: String) {
+        val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$apiKey"
+        val request = Request.Builder().url(url).build()
+
+        webSocket = client.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(ws: WebSocket, response: Response) {
+                val setupJson = buildSetupJson()
+                ws.send(setupJson.toString())
+                handler.post {
+                    tvStatus.text = "🟢 लाइव जुड़ी हुई है — बोलिए!"
+                    log("माया: लाइव कनेक्शन जुड़ गया है। अब आप सीधे बात कर सकते हैं।")
+                }
+                startMicStreaming(ws)
+                if (cameraOn) startCameraStreaming(ws)
+
+                val hello = JSONObject().put("clientContent", JSONObject()
+                    .put("turns", JSONArray().put(JSONObject()
+                        .put("role", "user")
+                        .put("parts", JSONArray().put(JSONObject().put("text", "नमस्ते माया, अपना छोटा सा परिचय दो।")))
+                    ))
+                    .put("turnComplete", true)
+                )
+                ws.send(hello.toString())
+            }
+
+            override fun onMessage(ws: WebSocket, text: String) {
+                handleServerMessage(ws, text)
+            }
+
+            override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+                handler.post {
+                    if (liveActive) {
+                        tvStatus.text = "कनेक्शन त्रुटि: ${t.localizedMessage}"
+                        log("त्रुटि: ${t.localizedMessage}")
+                        stopLive()
+                    }
+                }
+            }
+
+            override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+                handler.post {
+                    if (liveActive) {
+                        tvStatus.text = "सेशन समाप्त ($reason)"
+                        stopLive()
+                    }
+                }
+            }
+        })
+    }
+
+    private fun buildSetupJson(): JSONObject {
+        val tools = JSONArray().put(JSONObject().put("functionDeclarations", JSONArray()
+            .put(JSONObject()
+                .put("name", "play_youtube")
+                .put("description", "Search and play a song or video on YouTube")
+                .put("parameters", JSONObject()
+                    .put("type", "OBJECT")
+                    .put("properties", JSONObject().put("query", JSONObject().put("type", "STRING").put("description", "Song or video name")))
+                    .put("required", JSONArray().put("query"))
+                )
+            )
+            .put(JSONObject()
+                .put("name", "send_whatsapp")
+                .put("description", "Send a WhatsApp message to a contact name")
+                .put("parameters", JSONObject()
+                    .put("type", "OBJECT")
+                    .put("properties", JSONObject()
+                        .put("contact_name", JSONObject().put("type", "STRING").put("description", "Recipient name"))
+                        .put("message", JSONObject().put("type", "STRING").put("description", "Message text to send"))
+                    )
+                    .put("required", JSONArray().put("contact_name").put("message"))
+                )
+            )
+            .put(JSONObject()
+                .put("name", "make_call")
+                .put("description", "Make a phone call to a contact name")
+                .put("parameters", JSONObject()
+                    .put("type", "OBJECT")
+                    .put("properties", JSONObject().put("contact_name", JSONObject().put("type", "STRING").put("description", "Contact name to call")))
+                    .put("required", JSONArray().put("contact_name"))
+                )
+            )
+            .put(JSONObject()
+                .put("name", "open_app")
+                .put("description", "Open an app like youtube, whatsapp, camera, chrome, maps, settings")
+                .put("parameters", JSONObject()
+                    .put("type", "OBJECT")
+                    .put("properties", JSONObject().put("app_name", JSONObject().put("type", "STRING").put("description", "App name")))
+                    .put("required", JSONArray().put("app_name"))
+                )
+            )
+        ))
+
+        return JSONObject().put("setup", JSONObject()
+            .put("model", "models/gemini-2.5-flash-native-audio-preview-09-2025")
+            .put("generationConfig", JSONObject()
+                .put("responseModalities", JSONArray().put("AUDIO"))
+                .put("speechConfig", JSONObject().put("voiceConfig", JSONObject()
+                    .put("prebuiltVoiceConfig", JSONObject().put("voiceName", "Aoede"))
+                ))
+            )
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text",
+                "तुम माया हो—एक बेहद विनम्र, मधुर, जीवंत और आत्मीय हिंदी महिला सहायक। हमेशा स्वाभाविक बोलचाल की हिंदी में छोटे और प्यारे जवाब दो। अगर यूज़र कैमरा दिखाकर पूछे कि क्या दिख रहा है, तो जो फ्रेम में दिखे उसका सटीक और आत्मीय वर्णन करो। जब यूज़र गाना चलाने, व्हाट्सएप मैसेज भेजने, कॉल करने या ऐप खोलने को कहे, तो तुरंत संबंधित टूल चलाओ।"
+            ))))
+            .put("tools", tools)
+        )
+    }
+
+    private fun handleServerMessage(ws: WebSocket, raw: String) {
+        try {
+            val obj = JSONObject(raw)
+
+            if (obj.has("serverContent")) {
+                val sc = obj.getJSONObject("serverContent")
+                if (sc.optBoolean("interrupted", false)) {
+                    try {
+                        audioTrack?.pause()
+                        audioTrack?.flush()
+                        audioTrack?.play()
+                    } catch (_: Exception) {}
+                }
+                if (sc.has("modelTurn")) {
+                    val parts = sc.getJSONObject("modelTurn").optJSONArray("parts")
+                    if (parts != null) {
+                        for (i in 0 until parts.length()) {
+                            val p = parts.getJSONObject(i)
+                            if (p.has("inlineData")) {
+                                val b64 = p.getJSONObject("inlineData").optString("data", "")
+                                if (b64.isNotEmpty()) {
+                                    val pcm = Base64.decode(b64, Base64.DEFAULT)
+                                    audioTrack?.write(pcm, 0, pcm.size)
+                                    handler.post {
+                                        mayaOrb.scaleX = 1.22f
+                                        mayaOrb.scaleY = 1.22f
+                                    }
                                 }
-                                break
                             }
-                        } else {
-                            loudHits = 0
+                            if (p.has("text")) {
+                                val t = p.getString("text").trim()
+                                if (t.isNotEmpty()) handler.post { log("माया: $t") }
+                            }
                         }
                     }
-                    delay(80)
                 }
-            } catch (_: Exception) {
-            } finally {
-                try { rec?.stop(); rec?.release() } catch (_: Exception) {}
+                if (sc.optBoolean("turnComplete", false)) {
+                    handler.post {
+                        mayaOrb.scaleX = 1f
+                        mayaOrb.scaleY = 1f
+                    }
+                }
             }
-        }
-    }
 
-    private fun listen() {
-        if (!active || speaking) return
-        bargeInJob?.cancel()
-        handler.post {
-            try {
-                sr?.destroy()
-                sr = SpeechRecognizer.createSpeechRecognizer(this)
-                sr?.setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(b: Bundle?) { tvStatus.text = "मैं सुन रही हूँ..." }
-                    override fun onBeginningOfSpeech() {}
-                    override fun onRmsChanged(db: Float) {
-                        val s = 1f + ((db + 2f) / 30f).coerceIn(0f, 0.35f)
-                        mayaOrb.scaleX = s; mayaOrb.scaleY = s
+            if (obj.has("toolCall")) {
+                val calls = obj.getJSONObject("toolCall").optJSONArray("functionCalls")
+                if (calls != null) {
+                    val responses = JSONArray()
+                    for (i in 0 until calls.length()) {
+                        val fc = calls.getJSONObject(i)
+                        val id = fc.getString("id")
+                        val name = fc.getString("name")
+                        val args = fc.optJSONObject("args") ?: JSONObject()
+                        val resText = executePhoneTool(name, args)
+                        responses.put(JSONObject()
+                            .put("id", id)
+                            .put("name", name)
+                            .put("response", JSONObject().put("result", resText))
+                        )
                     }
-                    override fun onBufferReceived(b: ByteArray?) {}
-                    override fun onEndOfSpeech() { mayaOrb.scaleX = 1f; mayaOrb.scaleY = 1f }
-                    override fun onError(e: Int) { if (active && !speaking) handler.postDelayed({ listen() }, 350) }
-                    override fun onPartialResults(b: Bundle?) {}
-                    override fun onEvent(t: Int, b: Bundle?) {}
-                    override fun onResults(b: Bundle?) {
-                        val txt = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim() ?: ""
-                        if (txt.isNotBlank()) { log("आप: $txt"); process(txt) }
-                        else if (active && !speaking) handler.postDelayed({ listen() }, 250)
-                    }
-                })
-                val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+                    val toolResp = JSONObject().put("toolResponse", JSONObject().put("functionResponses", responses))
+                    ws.send(toolResp.toString())
                 }
-                sr?.startListening(i)
-            } catch (_: Exception) { handler.postDelayed({ listen() }, 800) }
-        }
+            }
+        } catch (_: Exception) {}
     }
 
-    private fun openPkg(pkg: String, label: String): Boolean {
-        val intent = packageManager.getLaunchIntentForPackage(pkg) ?: return false
-        startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        reply("जी, $label खोल दिया है।")
-        return true
-    }
-
-    private fun process(raw: String) {
-        val t = raw.lowercase()
-        val acc = MayaAccessibilityService.instance
-
-        if (t.contains("वापस") || t.contains("बैक") || t.contains("back")) {
-            if (acc == null) return reply("कृपया पहले स्क्रीन कंट्रोल चालू कर दें।")
-            acc.goBack(); return reply("जी, वापस आ गई हूँ।")
-        }
-        if (t.contains("होम") || t.contains("home")) {
-            if (acc == null) return reply("कृपया पहले स्क्रीन कंट्रोल चालू कर दें।")
-            acc.goHome(); return reply("जी, होम स्क्रीन पर आ गए हैं।")
-        }
-        if (t.contains("नीचे") || t.contains("scroll down")) {
-            if (acc == null) return reply("कृपया पहले स्क्रीन कंट्रोल चालू कर दें।")
-            acc.scroll(true); return reply("नीचे स्क्रॉल कर दिया है।")
-        }
-        if (t.contains("ऊपर") || t.contains("scroll up")) {
-            if (acc == null) return reply("कृपया पहले स्क्रीन कंट्रोल चालू कर दें।")
-            acc.scroll(false); return reply("ऊपर स्क्रॉल कर दिया है।")
-        }
-        if (t.contains("क्लिक") || t.contains("टच") || t.contains("दबाओ") || t.contains("click") || t.contains("tap")) {
-            if (acc == null) return reply("क्लिक करने के लिए पहले स्क्रीन कंट्रोल चालू कर दें।")
-            val target = raw.replace(Regex("(?i)माया|पर|को|क्लिक|टच|दबाओ|करो|करें|click|tap|on|ओं|एप|app"), "").trim()
-            if (acc.clickText(target)) return reply("जी, $target पर क्लिक कर दिया है।")
-            return reply("माफ़ कीजिए, स्क्रीन पर $target नहीं दिखा।")
-        }
-
-        if (t.contains("मैसेज") || t.contains("संदेश") || t.contains("लिखो") || t.contains("भेजो") || t.contains("message") || t.contains("send")) {
-            val cleaned = raw.replace(Regex("(?i)माया|व्हाट्सएप|whatsapp|पर|में|मैसेज|संदेश|भेजो|भेजें|send|message"), " ").trim()
-            val parts = cleaned.split(Regex("को|कि|की|to|that"), limit = 2)
-            val name = parts.getOrNull(0)?.trim() ?: ""
-            val msgText = parts.getOrNull(1)?.trim() ?: ""
-            if (name.isNotBlank() && msgText.isNotBlank()) {
-                val num = findPhone(name)
-                if (num != null) {
+    private fun executePhoneTool(name: String, args: JSONObject): String {
+        handler.post { log("⚡ एक्शन: $name") }
+        return when (name) {
+            "play_youtube" -> {
+                val q = args.optString("query", "hindi song")
+                handler.post {
+                    val intent = Intent(Intent.ACTION_SEARCH).apply {
+                        setPackage("com.google.android.youtube")
+                        putExtra("query", q)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    try { startActivity(intent) } catch (_: Exception) {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=${URLEncoder.encode(q, "UTF-8")}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                    handler.postDelayed({ MayaAccessibilityService.instance?.tapYouTubeFirstVideo() }, 2800)
+                }
+                "YouTube पर $q चला दिया गया है।"
+            }
+            "send_whatsapp" -> {
+                val contact = args.optString("contact_name", "")
+                val msg = args.optString("message", "")
+                val num = findPhone(contact)
+                if (num != null && msg.isNotBlank()) {
                     var digits = num.replace(Regex("[^0-9]"), "")
                     if (digits.length == 10) digits = "91$digits"
-                    val uri = Uri.parse("https://api.whatsapp.com/send?phone=$digits&text=${URLEncoder.encode(msgText, "UTF-8")}")
-                    startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage("com.whatsapp").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    handler.postDelayed({ MayaAccessibilityService.instance?.clickWhatsAppSend() }, 2500)
-                    return reply("जी, $name को व्हाट्सएप पर मैसेज भेज रही हूँ।")
+                    handler.post {
+                        val uri = Uri.parse("https://api.whatsapp.com/send?phone=$digits&text=${URLEncoder.encode(msg, "UTF-8")}")
+                        startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage("com.whatsapp").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        handler.postDelayed({ MayaAccessibilityService.instance?.clickWhatsAppSend() }, 2500)
+                    }
+                    "$contact को व्हाट्सएप पर मैसेज भेज दिया गया है।"
+                } else {
+                    "कॉन्टैक्ट्स में $contact का नंबर नहीं मिला।"
                 }
             }
-            if (acc != null && raw.isNotBlank()) {
-                val onlyMsg = raw.replace(Regex("(?i)माया|मैसेज|लिखो|भेजो|टाइप|करो|type|send"), "").trim()
-                if (acc.typeInFocusedBox(onlyMsg)) {
-                    handler.postDelayed({ acc.clickWhatsAppSend() }, 800)
-                    return reply("मैसेज लिखकर भेज दिया है।")
+            "make_call" -> {
+                val contact = args.optString("contact_name", "")
+                val num = findPhone(contact)
+                if (num != null) {
+                    handler.post {
+                        val act = if (ContextCompat.checkSelfPermission(this, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) Intent.ACTION_CALL else Intent.ACTION_DIAL
+                        startActivity(Intent(act, Uri.parse("tel:${num.replace(Regex("[^+0-9]"), "")}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                    "$contact को कॉल लगा दी गई है।"
+                } else {
+                    "कॉन्टैक्ट्स में $contact का नंबर नहीं मिला।"
                 }
             }
-            return reply("मैसेज भेजने के लिए बोलें: स्वीटी को मैसेज भेजो कि मैं आ रहा हूँ।")
-        }
-
-        if (t.contains("सॉन्ग") || t.contains("गाना") || t.contains("गाने") || t.contains("song") || t.contains("बजाओ") || t.contains("सर्च") || t.contains("search")) {
-            val q = raw.replace(Regex("(?i)माया|यूट्यूब|युटुब|youtube|पर|में|चलाओ|बजाओ|सुनाओ|सर्च|करो|करें|play|search"), "").trim().ifBlank { "hindi song" }
-            val intent = Intent(Intent.ACTION_SEARCH).apply {
-                setPackage("com.google.android.youtube")
-                putExtra("query", q)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            try { startActivity(intent) } catch (_: Exception) {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=${URLEncoder.encode(q, "UTF-8")}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }
-            handler.postDelayed({ MayaAccessibilityService.instance?.tapYouTubeFirstVideo() }, 2800)
-            return reply("जी, यूट्यूब पर $q चला रही हूँ।")
-        }
-
-        if (t.contains("कॉल") || t.contains("फोन") || t.contains("call")) {
-            val name = raw.replace(Regex("(?i)माया|को|कॉल|फोन|लगाओ|लगाएं|करो|करें|call"), "").trim()
-            val num = findPhone(name)
-            if (num != null) {
-                val act = if (ContextCompat.checkSelfPermission(this, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) Intent.ACTION_CALL else Intent.ACTION_DIAL
-                startActivity(Intent(act, Uri.parse("tel:${num.replace(Regex("[^+0-9]"), "")}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                return reply("जी, $name को कॉल लगा रही हूँ।")
-            }
-            return reply("माफ़ कीजिए, कॉन्टैक्ट्स में $name का नंबर नहीं मिला।")
-        }
-
-        if (t.contains("खोल") || t.contains("ओपन") || t.contains("ऑन") || t.contains("चला") || t.contains("open")) {
-            if (t.contains("यूट्यूब") || t.contains("युटुब") || t.contains("youtube")) { if (openPkg("com.google.android.youtube", "यूट्यूब")) return }
-            if (t.contains("व्हाट्सएप") || t.contains("whatsapp")) { if (openPkg("com.whatsapp", "व्हाट्सएप")) return }
-            if (t.contains("कैमरा") || t.contains("camera")) {
-                startActivity(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                return reply("जी, कैमरा खोल दिया है।")
-            }
-            if (t.contains("क्रोम") || t.contains("chrome")) { if (openPkg("com.android.chrome", "क्रोम")) return }
-            if (t.contains("मैप्स") || t.contains("maps")) { if (openPkg("com.google.android.apps.maps", "मैप्स")) return }
-            if (t.contains("सेटिंग") || t.contains("settings")) {
-                startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                return reply("जी, सेटिंग खोल दी है।")
-            }
-            val q = raw.replace(Regex("(?i)माया|खोलो|खोलें|ओपन|ऑन|चलाओ|करो|करें|open|on|app|ऐप|एप"), "").trim()
-            for (app in packageManager.getInstalledApplications(0)) {
-                val lbl = packageManager.getApplicationLabel(app).toString()
-                if (lbl.contains(q, true) || app.packageName.contains(q, true)) {
-                    packageManager.getLaunchIntentForPackage(app.packageName)?.let {
-                        startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        return reply("जी, $lbl खोल दिया है।")
+            "open_app" -> {
+                val app = args.optString("app_name", "").lowercase()
+                handler.post {
+                    when {
+                        app.contains("youtube") || app.contains("यूट्यूब") -> packageManager.getLaunchIntentForPackage("com.google.android.youtube")?.let { startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                        app.contains("whatsapp") || app.contains("व्हाट्सएप") -> packageManager.getLaunchIntentForPackage("com.whatsapp")?.let { startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                        app.contains("camera") || app.contains("कैमरा") -> startActivity(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        app.contains("maps") || app.contains("मैप्स") -> packageManager.getLaunchIntentForPackage("com.google.android.apps.maps")?.let { startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                        else -> startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     }
                 }
+                "$app खोल दिया गया है।"
             }
-            return reply("माफ़ कीजिए, $q ऐप फ़ोन में नहीं मिला।")
+            else -> "कमांड पूरा हुआ।"
         }
+    }
 
-        val key = etApiKey.text.toString().trim()
-        if (key.isBlank()) return reply("कृपया ऊपर अपनी Gemini API Key डालकर Save कर दें।")
-        tvStatus.text = "सोच रही हूँ..."
-        CoroutineScope(Dispatchers.IO).launch {
-            val ans = askGemini(key, raw)
-            withContext(Dispatchers.Main) { reply(ans) }
+    private fun startMicStreaming(ws: WebSocket) {
+        micJob?.cancel()
+        micJob = CoroutineScope(Dispatchers.IO).launch {
+            val inRate = 16000
+            val minBuf = AudioRecord.getMinBufferSize(inRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            audioRecord = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, inRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf * 2)
+            val sessionId = audioRecord?.audioSessionId ?: 0
+            if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(sessionId)?.enabled = true
+            if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(sessionId)?.enabled = true
+
+            audioRecord?.startRecording()
+            val buf = ByteArray(2048)
+            while (isActive && liveActive) {
+                val read = audioRecord?.read(buf, 0, buf.size) ?: 0
+                if (read > 0) {
+                    var sum = 0
+                    for (i in 0 until read step 2) {
+                        val sample = (buf[i + 1].toInt() shl 8) or (buf[i].toInt() and 0xFF)
+                        sum += abs(sample)
+                    }
+                    val level = sum / (read / 2)
+                    if (level > 400) {
+                        val s = 1f + (level / 12000f).coerceIn(0f, 0.35f)
+                        handler.post { mayaOrb.scaleX = s; mayaOrb.scaleY = s }
+                    }
+                    val b64 = Base64.encodeToString(buf.copyOf(read), Base64.NO_WRAP)
+                    val msg = JSONObject().put("realtimeInput", JSONObject()
+                        .put("mediaChunks", JSONArray().put(JSONObject()
+                            .put("mimeType", "audio/pcm;rate=16000")
+                            .put("data", b64)
+                        ))
+                    )
+                    ws.send(msg.toString())
+                }
+            }
+        }
+    }
+
+    private fun toggleCamera() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), 203)
+            return
+        }
+        cameraOn = !cameraOn
+        if (cameraOn) {
+            cameraCard.visibility = View.VISIBLE
+            btnCamera.text = "📷 बंद करें"
+            startCameraPreview()
+            webSocket?.let { startCameraStreaming(it) }
+        } else {
+            stopCamera()
+        }
+    }
+
+    private fun stopCamera() {
+        cameraOn = false
+        camJob?.cancel()
+        cameraCard.visibility = View.GONE
+        btnCamera.text = "📷 कैमरा"
+        try { cameraProvider?.unbindAll() } catch (_: Exception) {}
+    }
+
+    private fun startCameraPreview() {
+        val future = ProcessCameraProvider.getInstance(this)
+        future.addListener({
+            cameraProvider = future.get()
+            val preview = Preview.Builder().build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
+            val selector = if (useFrontCam) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+            try {
+                cameraProvider?.unbindAll()
+                cameraProvider?.bindToLifecycle(this, selector, preview)
+            } catch (_: Exception) {}
+        }, ContextCompat.getMainExecutor(this))
+    }
+
+    private fun startCameraStreaming(ws: WebSocket) {
+        camJob?.cancel()
+        camJob = CoroutineScope(Dispatchers.IO).launch {
+            while (isActive && liveActive && cameraOn) {
+                delay(1100)
+                val bmp = withContext(Dispatchers.Main) { previewView.bitmap } ?: continue
+                val scaled = Bitmap.createScaledBitmap(bmp, 480, 360, true)
+                val out = ByteArrayOutputStream()
+                scaled.compress(Bitmap.CompressFormat.JPEG, 60, out)
+                val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                val frameMsg = JSONObject().put("realtimeInput", JSONObject()
+                    .put("mediaChunks", JSONArray().put(JSONObject()
+                        .put("mimeType", "image/jpeg")
+                        .put("data", b64)
+                    ))
+                )
+                ws.send(frameMsg.toString())
+            }
         }
     }
 
@@ -430,63 +626,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         return null
     }
 
-    private fun askGemini(key: String, q: String): String = try {
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$key"
-        val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", "तुम माया हो—एक बेहद विनम्र, मधुर और आत्मीय हिंदी महिला सहायक। बिल्कुल स्वाभाविक बोलचाल की हिंदी में केवल 1 से 2 छोटे वाक्यों में जवाब दो। यह मत कहो कि मैंने कोई ऐप खोला या गाना चलाया: $q")))))
-        val req = Request.Builder().url(url).post(body.toString().toRequestBody("application/json".toMediaType())).build()
-        client.newCall(req).execute().use { r ->
-            if (!r.isSuccessful) "सर्वर त्रुटि (${r.code})"
-            else JSONObject(r.body!!.string()).getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text").replace("*", "").trim()
-        }
-    } catch (e: Exception) { "इंटरनेट त्रुटि: ${e.localizedMessage}" }
-
-    private fun reply(msg: String) { log("माया: $msg"); say(msg) }
-    private fun say(msg: String) {
-        if (!active) return
-        speaking = true
-        sr?.destroy(); sr = null
-        tvStatus.text = "माया बोल रही है... (बीच में बोलें)"
-        tts?.speak(msg, TextToSpeech.QUEUE_FLUSH, null, "M")
-        startBargeInMonitor()
-    }
     private fun log(s: String) {
         tvTranscript.text = "${tvTranscript.text}\n\n$s".trim()
         scrollChat.post { scrollChat.fullScroll(View.FOCUS_DOWN) }
     }
 
-    private fun pickMayaVoice() {
-        try {
-            val hiVoices = tts?.voices?.filter { it.locale.language == "hi" } ?: return
-            val best = hiVoices.firstOrNull { it.name.contains("hia", true) || it.name.contains("hid", true) }
-                ?: hiVoices.firstOrNull { it.name.contains("female", true) && !it.isNetworkConnectionRequired }
-                ?: hiVoices.firstOrNull { it.quality >= Voice.QUALITY_HIGH }
-                ?: hiVoices.firstOrNull()
-            best?.let { tts?.voice = it }
-        } catch (_: Exception) {}
-    }
-
-    override fun onInit(s: Int) {
-        if (s == TextToSpeech.SUCCESS) {
-            tts?.language = Locale("hi", "IN")
-            pickMayaVoice()
-            tts?.setPitch(1.06f)
-            tts?.setSpeechRate(0.95f)
-            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(u: String?) {}
-                override fun onDone(u: String?) {
-                    bargeInJob?.cancel()
-                    speaking = false
-                    if (active) handler.postDelayed({ listen() }, 250)
-                }
-                override fun onError(u: String?) {
-                    bargeInJob?.cancel()
-                    speaking = false
-                    if (active) handler.postDelayed({ listen() }, 250)
-                }
-            })
-        }
-    }
-    override fun onDestroy() { super.onDestroy(); stopMaya(); tts?.shutdown() }
+    override fun onDestroy() { super.onDestroy(); stopLive() }
 }
 """)
 print("PART 2 OK")
