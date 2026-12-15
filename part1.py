@@ -36,8 +36,8 @@ android {
         applicationId = "com.maya.handsfree"
         minSdk = 24
         targetSdk = 34
-        versionCode = 5
-        versionName = "5.0-NeuralGalaxy"
+        versionCode = 6
+        versionName = "6.0-MayaAvatar"
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
@@ -97,105 +97,124 @@ w("app/src/main/res/xml/acc_config.xml", """
 
 w("app/src/main/res/drawable/card_bg.xml", """
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <solid android:color="#CC0B1120" />
-    <corners android:radius="16dp" />
-    <stroke android:width="1dp" android:color="#3338BDF8" />
+    <solid android:color="#060B19" />
+    <corners android:radius="20dp" />
+    <stroke android:width="1dp" android:color="#2638BDF8" />
 </shape>
 """)
 
 w("app/src/main/res/layout/activity_main.xml", """
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent" android:layout_height="match_parent"
-    android:background="#030712">
-
-    <com.maya.handsfree.MayaSpiralView
-        android:id="@+id/mayaSpiral"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent" />
+    android:orientation="vertical" android:background="#020612" android:padding="14dp">
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:orientation="vertical"
-        android:padding="14dp">
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:gravity="center_vertical">
-            <TextView
-                android:id="@+id/tvStatus"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="● TAP GALAXY TO WAKE"
-                android:textColor="#64748B"
-                android:textSize="11sp"
-                android:letterSpacing="0.16" />
-            <Button
-                android:id="@+id/btnCamera"
-                android:layout_width="40dp"
-                android:layout_height="36dp"
-                android:text="📷"
-                android:textSize="13sp"
-                android:padding="0dp"
-                android:backgroundTint="#221E293B"
-                android:layout_marginEnd="6dp" />
-            <Button
-                android:id="@+id/btnKeyToggle"
-                android:layout_width="40dp"
-                android:layout_height="36dp"
-                android:text="🔑"
-                android:textSize="13sp"
-                android:padding="0dp"
-                android:backgroundTint="#221E293B"
-                android:layout_marginEnd="6dp" />
-            <Button
-                android:id="@+id/btnAccessibility"
-                android:layout_width="40dp"
-                android:layout_height="36dp"
-                android:text="⚙️"
-                android:textSize="13sp"
-                android:padding="0dp"
-                android:backgroundTint="#221E293B" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/keyBar"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:layout_marginBottom="8dp">
+        <TextView
+            android:id="@+id/btnModeClassic"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:text="● classic"
+            android:textColor="#38BDF8"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:gravity="center"
+            android:paddingHorizontal="12dp"
             android:background="@drawable/card_bg"
-            android:padding="6dp"
-            android:layout_marginTop="8dp">
-            <EditText
-                android:id="@+id/etApiKey"
-                android:layout_width="0dp"
-                android:layout_height="38dp"
-                android:layout_weight="1"
-                android:hint="Gemini API Key यहाँ पेस्ट करें"
-                android:textColor="#FFFFFF"
-                android:textColorHint="#64748B"
-                android:textSize="13sp"
-                android:background="@android:color/transparent"
-                android:paddingHorizontal="10dp"
-                android:inputType="textPassword" />
-            <Button
-                android:id="@+id/btnSaveKey"
-                android:layout_width="wrap_content"
-                android:layout_height="38dp"
-                android:text="SAVE"
-                android:textColor="#FFFFFF"
-                android:backgroundTint="#0284C7" />
-        </LinearLayout>
+            android:layout_marginEnd="6dp" />
+        <TextView
+            android:id="@+id/btnModeGalaxy"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:text="● galaxy"
+            android:textColor="#64748B"
+            android:textSize="12sp"
+            android:gravity="center"
+            android:paddingHorizontal="12dp"
+            android:background="@drawable/card_bg" />
+        <View
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+        <Button
+            android:id="@+id/btnCamera"
+            android:layout_width="38dp"
+            android:layout_height="34dp"
+            android:text="📷"
+            android:textSize="13sp"
+            android:padding="0dp"
+            android:backgroundTint="#1E293B"
+            android:layout_marginEnd="5dp" />
+        <Button
+            android:id="@+id/btnKeyToggle"
+            android:layout_width="38dp"
+            android:layout_height="34dp"
+            android:text="🔑"
+            android:textSize="13sp"
+            android:padding="0dp"
+            android:backgroundTint="#1E293B"
+            android:layout_marginEnd="5dp" />
+        <Button
+            android:id="@+id/btnAccessibility"
+            android:layout_width="38dp"
+            android:layout_height="34dp"
+            android:text="⚙️"
+            android:textSize="13sp"
+            android:padding="0dp"
+            android:backgroundTint="#1E293B" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/keyBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:background="@drawable/card_bg"
+        android:padding="6dp"
+        android:layout_marginBottom="8dp">
+        <EditText
+            android:id="@+id/etApiKey"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_weight="1"
+            android:hint="Gemini API Key यहाँ पेस्ट करें"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#64748B"
+            android:textSize="13sp"
+            android:background="@android:color/transparent"
+            android:paddingHorizontal="10dp"
+            android:inputType="textPassword" />
+        <Button
+            android:id="@+id/btnSaveKey"
+            android:layout_width="wrap_content"
+            android:layout_height="38dp"
+            android:text="SAVE"
+            android:textColor="#FFFFFF"
+            android:backgroundTint="#0284C7" />
+    </LinearLayout>
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="@drawable/card_bg"
+        android:padding="2dp">
+
+        <com.maya.handsfree.MayaSpiralView
+            android:id="@+id/mayaSpiral"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
 
         <FrameLayout
             android:id="@+id/cameraCard"
-            android:layout_width="125dp"
-            android:layout_height="165dp"
-            android:layout_gravity="end"
-            android:layout_marginTop="10dp"
+            android:layout_width="115dp"
+            android:layout_height="155dp"
+            android:layout_gravity="top|end"
+            android:layout_margin="10dp"
             android:background="@drawable/card_bg"
             android:visibility="gone">
             <androidx.camera.view.PreviewView
@@ -204,50 +223,56 @@ w("app/src/main/res/layout/activity_main.xml", """
                 android:layout_height="match_parent" />
             <Button
                 android:id="@+id/btnSwitchCam"
-                android:layout_width="34dp"
-                android:layout_height="34dp"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
                 android:layout_gravity="top|end"
                 android:layout_margin="4dp"
                 android:text="🔄"
-                android:textSize="12sp"
+                android:textSize="11sp"
                 android:padding="0dp"
                 android:backgroundTint="#800F172A" />
         </FrameLayout>
-
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1" />
 
         <TextView
             android:id="@+id/tvSubtitle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Namaste."
-            android:textColor="#F8FAFC"
-            android:textSize="22sp"
-            android:textStyle="bold"
+            android:layout_gravity="bottom"
+            android:text="मैं यहाँ हूँ..."
+            android:textColor="#E0F2FE"
+            android:textSize="15sp"
             android:gravity="center"
-            android:paddingHorizontal="14dp"
-            android:layout_marginBottom="18dp"
+            android:paddingHorizontal="16dp"
+            android:paddingBottom="16dp"
             android:shadowColor="#000000"
             android:shadowDx="0"
-            android:shadowDy="3"
-            android:shadowRadius="10" />
+            android:shadowDy="2"
+            android:shadowRadius="8" />
+    </FrameLayout>
 
-        <Button
-            android:id="@+id/btnToggleMaya"
-            android:layout_width="wrap_content"
-            android:layout_height="38dp"
-            android:layout_gravity="center"
-            android:text="WAKE MAYA"
-            android:textColor="#93C5FD"
-            android:textSize="11sp"
-            android:letterSpacing="0.18"
-            android:paddingHorizontal="22dp"
-            android:backgroundTint="#1E293B"
-            android:layout_marginBottom="10dp" />
-    </LinearLayout>
-</FrameLayout>
+    <TextView
+        android:id="@+id/tvStatus"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="● maya is ready"
+        android:textColor="#38BDF8"
+        android:textSize="12sp"
+        android:gravity="center"
+        android:layout_marginTop="12dp"
+        android:layout_marginBottom="10dp" />
+
+    <Button
+        android:id="@+id/btnToggleMaya"
+        android:layout_width="170dp"
+        android:layout_height="44dp"
+        android:layout_gravity="center"
+        android:text="START AI"
+        android:textColor="#38BDF8"
+        android:textStyle="bold"
+        android:textSize="13sp"
+        android:letterSpacing="0.14"
+        android:backgroundTint="#0F172A"
+        android:layout_marginBottom="6dp" />
+</LinearLayout>
 """)
 print("PART 1 OK")
