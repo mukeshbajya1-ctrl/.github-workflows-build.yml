@@ -36,8 +36,8 @@ android {
         applicationId = "com.maya.handsfree"
         minSdk = 24
         targetSdk = 34
-        versionCode = 3
-        versionName = "3.0-Live"
+        versionCode = 4
+        versionName = "4.0-Cinematic"
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
@@ -62,6 +62,7 @@ w("app/src/main/AndroidManifest.xml", """
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.CALL_PHONE" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <queries>
         <package android:name="com.google.android.youtube" />
@@ -94,83 +95,172 @@ w("app/src/main/res/xml/acc_config.xml", """
     android:notificationTimeout="100" />
 """)
 
-w("app/src/main/res/drawable/orb_bg.xml", """
-<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
-    <gradient android:startColor="#38BDF8" android:centerColor="#6366F1" android:endColor="#EC4899" android:angle="45" />
-    <stroke android:width="3dp" android:color="#A5F3FC" />
-</shape>
-""")
-
 w("app/src/main/res/drawable/card_bg.xml", """
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <solid android:color="#111827" />
+    <solid android:color="#141B2D" />
     <corners android:radius="18dp" />
-    <stroke android:width="1dp" android:color="#1F2937" />
+    <stroke android:width="1dp" android:color="#1E293B" />
 </shape>
 """)
 
 w("app/src/main/res/layout/activity_main.xml", """
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent" android:layout_height="match_parent"
-    android:orientation="vertical" android:background="#060913" android:padding="14dp">
+    android:background="#02050D">
 
-    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="✨ MAYA LIVE" android:textColor="#F8FAFC" android:textSize="24sp"
-        android:textStyle="bold" android:gravity="center" android:letterSpacing="0.12" />
+    <com.maya.handsfree.MayaSpiralView
+        android:id="@+id/mayaSpiral"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
 
-    <TextView android:id="@+id/tvSubtitle" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="रीयल-टाइम वॉइस और लाइव कैमरा सहायक" android:textColor="#94A3B8" android:textSize="12sp"
-        android:gravity="center" android:layout_marginBottom="10dp" />
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:padding="16dp">
 
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:orientation="horizontal" android:background="@drawable/card_bg" android:padding="6dp" android:layout_marginBottom="10dp">
-        <EditText android:id="@+id/etApiKey" android:layout_width="0dp" android:layout_height="40dp"
-            android:layout_weight="1" android:hint="Gemini API Key यहाँ पेस्ट करें"
-            android:textColor="#FFFFFF" android:textColorHint="#64748B" android:textSize="13sp"
-            android:background="@android:color/transparent" android:paddingHorizontal="10dp" android:inputType="textPassword" />
-        <Button android:id="@+id/btnSaveKey" android:layout_width="wrap_content" android:layout_height="40dp"
-            android:text="SAVE" android:textColor="#FFFFFF" android:backgroundTint="#4F46E5" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="M A Y A"
+                android:textColor="#93C5FD"
+                android:textSize="18sp"
+                android:textStyle="bold"
+                android:letterSpacing="0.28" />
+            <Button
+                android:id="@+id/btnKeyToggle"
+                android:layout_width="44dp"
+                android:layout_height="40dp"
+                android:text="🔑"
+                android:textSize="14sp"
+                android:backgroundTint="#1E293B"
+                android:layout_marginEnd="6dp" />
+            <Button
+                android:id="@+id/btnAccessibility"
+                android:layout_width="44dp"
+                android:layout_height="40dp"
+                android:text="⚙️"
+                android:textSize="14sp"
+                android:backgroundTint="#1E293B" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/keyBar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:background="@drawable/card_bg"
+            android:padding="6dp"
+            android:layout_marginTop="10dp">
+            <EditText
+                android:id="@+id/etApiKey"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_weight="1"
+                android:hint="Gemini API Key यहाँ पेस्ट करें"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#64748B"
+                android:textSize="13sp"
+                android:background="@android:color/transparent"
+                android:paddingHorizontal="10dp"
+                android:inputType="textPassword" />
+            <Button
+                android:id="@+id/btnSaveKey"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:text="SAVE"
+                android:textColor="#FFFFFF"
+                android:backgroundTint="#2563EB" />
+        </LinearLayout>
+
+        <FrameLayout
+            android:id="@+id/cameraCard"
+            android:layout_width="135dp"
+            android:layout_height="180dp"
+            android:layout_gravity="end"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/card_bg"
+            android:visibility="gone">
+            <androidx.camera.view.PreviewView
+                android:id="@+id/previewView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent" />
+            <Button
+                android:id="@+id/btnSwitchCam"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:layout_gravity="top|end"
+                android:layout_margin="4dp"
+                android:text="🔄"
+                android:textSize="13sp"
+                android:backgroundTint="#800F172A" />
+        </FrameLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
+        <TextView
+            android:id="@+id/tvSubtitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="नमस्ते... मैं माया हूँ।"
+            android:textColor="#F8FAFC"
+            android:textSize="18sp"
+            android:gravity="center"
+            android:paddingHorizontal="16dp"
+            android:paddingVertical="12dp"
+            android:lineSpacingExtra="5dp"
+            android:shadowColor="#000000"
+            android:shadowDx="0"
+            android:shadowDy="2"
+            android:shadowRadius="8" />
+
+        <TextView
+            android:id="@+id/tvStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="शुरू करने के लिए नीचे बटन दबाएं"
+            android:textColor="#60A5FA"
+            android:textSize="12sp"
+            android:gravity="center"
+            android:layout_marginBottom="14dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center"
+            android:layout_marginBottom="8dp">
+            <Button
+                android:id="@+id/btnToggleMaya"
+                android:layout_width="0dp"
+                android:layout_height="52dp"
+                android:layout_weight="1.5"
+                android:text="✨ माया को जगाएं"
+                android:textColor="#FFFFFF"
+                android:textStyle="bold"
+                android:textSize="14sp"
+                android:backgroundTint="#1D4ED8"
+                android:layout_marginEnd="8dp" />
+            <Button
+                android:id="@+id/btnCamera"
+                android:layout_width="0dp"
+                android:layout_height="52dp"
+                android:layout_weight="1"
+                android:text="📷 कैमरा"
+                android:textColor="#E2E8F0"
+                android:textSize="13sp"
+                android:backgroundTint="#1E293B" />
+        </LinearLayout>
     </LinearLayout>
-
-    <FrameLayout android:id="@+id/cameraCard" android:layout_width="match_parent" android:layout_height="190dp"
-        android:background="@drawable/card_bg" android:layout_marginBottom="10dp" android:visibility="gone">
-        <androidx.camera.view.PreviewView android:id="@+id/previewView"
-            android:layout_width="match_parent" android:layout_height="match_parent" />
-        <Button android:id="@+id/btnSwitchCam" android:layout_width="46dp" android:layout_height="46dp"
-            android:layout_gravity="top|end" android:layout_margin="8dp" android:text="🔄"
-            android:textSize="16sp" android:backgroundTint="#800F172A" />
-    </FrameLayout>
-
-    <FrameLayout android:id="@+id/orbContainer" android:layout_width="match_parent" android:layout_height="135dp" android:layout_marginBottom="6dp">
-        <View android:id="@+id/mayaOrb" android:layout_width="105dp" android:layout_height="105dp"
-            android:layout_gravity="center" android:background="@drawable/orb_bg" />
-        <TextView android:id="@+id/tvOrbIcon" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:layout_gravity="center" android:text="🎙️" android:textSize="32sp" />
-    </FrameLayout>
-
-    <TextView android:id="@+id/tvStatus" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="लाइव बात करने के लिए 'माया शुरू करें' दबाएं" android:textColor="#38BDF8"
-        android:textSize="14sp" android:textStyle="bold" android:gravity="center" android:layout_marginBottom="10dp" />
-
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:orientation="horizontal" android:layout_marginBottom="10dp">
-        <Button android:id="@+id/btnToggleMaya" android:layout_width="0dp" android:layout_height="48dp"
-            android:layout_weight="1.3" android:text="माया शुरू करें" android:textColor="#FFFFFF"
-            android:textStyle="bold" android:textSize="13sp" android:backgroundTint="#0284C7" android:layout_marginEnd="5dp" />
-        <Button android:id="@+id/btnCamera" android:layout_width="0dp" android:layout_height="48dp"
-            android:layout_weight="0.9" android:text="📷 कैमरा" android:textColor="#FFFFFF"
-            android:textSize="12sp" android:backgroundTint="#7C3AED" android:layout_marginEnd="5dp" />
-        <Button android:id="@+id/btnAccessibility" android:layout_width="0dp" android:layout_height="48dp"
-            android:layout_weight="0.9" android:text="⚙️ कंट्रोल" android:textColor="#E2E8F0"
-            android:textSize="12sp" android:backgroundTint="#1E293B" />
-    </LinearLayout>
-
-    <ScrollView android:id="@+id/scrollChat" android:layout_width="match_parent" android:layout_height="0dp"
-        android:layout_weight="1" android:background="@drawable/card_bg" android:padding="12dp">
-        <TextView android:id="@+id/tvTranscript" android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:text="माया: नमस्ते! लाइव बात करने या कैमरा से दिखाने के लिए नीचे बटन दबाएं।"
-            android:textColor="#E2E8F0" android:textSize="14sp" android:lineSpacingExtra="4dp" />
-    </ScrollView>
-</LinearLayout>
+</FrameLayout>
 """)
 print("PART 1 OK")
