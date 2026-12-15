@@ -23,17 +23,16 @@ class MayaSpiralView @JvmOverloads constructor(
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val nodePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val corePaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val facePaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val auraPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
+    private val silFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
     private var phase = 0f
     private var smoothAmp = 0f
-    private var blinkTimer = 0
-    private var blinkProgress = 0f
     var targetAmp = 0f
     var isSpeaking = false
     var isLive = false
@@ -63,38 +62,29 @@ class MayaSpiralView @JvmOverloads constructor(
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
-        smoothAmp += (targetAmp - smoothAmp) * 0.24f
+        smoothAmp += (targetAmp - smoothAmp) * 0.22f
         phase += if (isSpeaking) 0.085f else if (isLive) 0.045f else 0.025f
 
-        blinkTimer++
-        if (blinkTimer > 170) {
-            blinkProgress = sin(((blinkTimer - 170) / 14f) * PI).toFloat().coerceIn(0f, 1f)
-            if (blinkTimer >= 184) {
-                blinkTimer = 0
-                blinkProgress = 0f
-            }
-        }
-
         if (classicAvatarMode) {
-            drawLuminousMayaPortrait(canvas, w, h)
+            drawEtherealMayaSilhouette(canvas, w, h)
         } else {
             drawGalaxyMode(canvas, w, h)
         }
         postInvalidateOnAnimation()
     }
 
-    private fun drawLuminousMayaPortrait(canvas: Canvas, w: Float, h: Float) {
+    private fun drawEtherealMayaSilhouette(canvas: Canvas, w: Float, h: Float) {
         val cx = w * 0.50f
-        val cy = h * 0.44f
-        val sc = min(w, h) / 410f
-        val breathe = sin(phase * 0.55f) * 2.2f * sc
+        val cy = h * 0.46f
+        val sc = min(w, h) / 420f
+        val breathe = sin(phase * 0.55f) * 2.5f * sc
 
-        // 1. Deep Atmospheric Hologram Glow
+        // 1. Deep Atmospheric Midnight Glow
         bgPaint.shader = RadialGradient(
             cx, cy, max(w, h) * 0.65f,
             intArrayOf(
                 Color.argb(if (isSpeaking) 115 else 70, 14, 165, 233),
-                Color.argb(45, 30, 58, 138),
+                Color.argb(40, 30, 58, 138),
                 Color.rgb(3, 7, 18)
             ),
             floatArrayOf(0f, 0.52f, 1f),
@@ -102,156 +92,99 @@ class MayaSpiralView @JvmOverloads constructor(
         )
         canvas.drawRect(0f, 0f, w, h, bgPaint)
 
-        // 2. Flowing Luminous Sound Waves Behind Her
-        for (i in 0 until 6) {
+        // 2. Flowing Cyan Light Waves Behind Profile (like the reference video)
+        for (i in 0 until 8) {
             p1.reset()
-            val yBase = cy - 55f * sc + i * 26f * sc
-            val amp = (10f + smoothAmp * 30f + i * 2f) * sc
-            val freq = 0.015f + i * 0.002f
+            val yBase = cy - 85f * sc + i * 24f * sc
+            val amp = (12f + smoothAmp * 34f + i * 2f) * sc
+            val freq = 0.015f + i * 0.0018f
             val dir = if (i % 2 == 0) 1f else -1f
             var x = w * 0.05f
             p1.moveTo(x, yBase + sin(x * freq + phase * dir + i) * amp)
             while (x <= w * 0.95f) {
-                val env = (1f - (abs(x - cx) / (w * 0.48f)) * 0.4f).coerceIn(0.2f, 1f)
-                p1.lineTo(x, yBase + sin(x * freq + phase * dir + i * 0.8f) * amp * env)
+                val env = (1f - (abs(x - cx) / (w * 0.46f)) * 0.45f).coerceIn(0.2f, 1f)
+                p1.lineTo(x, yBase + sin(x * freq + phase * dir + i * 0.7f) * amp * env)
                 x += 8f
             }
-            strokePaint.strokeWidth = (1.3f + smoothAmp * 1.1f) * sc
-            strokePaint.color = Color.argb((45 + i * 12 + (smoothAmp * 60).toInt()).coerceIn(30, 180), 56, 189, 248)
-            canvas.drawPath(p1, strokePaint)
+            wavePaint.strokeWidth = (1.5f + smoothAmp * 1.2f) * sc
+            wavePaint.color = Color.argb((55 + i * 14 + (smoothAmp * 70).toInt()).coerceIn(35, 210), 56, 189, 248)
+            canvas.drawPath(p1, wavePaint)
         }
 
-        // 3. Flowing Silky Hair Backdrop
-        p1.reset()
-        p1.moveTo(cx - 88f * sc, cy + 135f * sc)
-        p1.cubicTo(cx - 98f * sc, cy + 40f * sc, cx - 86f * sc, cy - 88f * sc + breathe, cx, cy - 96f * sc + breathe)
-        p1.cubicTo(cx + 86f * sc, cy - 88f * sc + breathe, cx + 98f * sc, cy + 40f * sc, cx + 88f * sc, cy + 135f * sc)
-        p1.close()
-        facePaint.shader = LinearGradient(
-            cx, cy - 100f * sc, cx, cy + 135f * sc,
-            intArrayOf(Color.argb(190, 14, 116, 144), Color.argb(110, 30, 58, 138), Color.argb(20, 15, 23, 42)),
-            null, Shader.TileMode.CLAMP
+        // 3. Soft Ethereal Side-Profile Silhouette (Pure Luminous Light, No Scary Facial Lines)
+        p2.reset()
+        // Flowing hair back curve
+        p2.moveTo(cx - 64f * sc, cy + 125f * sc)
+        p2.cubicTo(
+            cx - 72f * sc, cy + 55f * sc,
+            cx - 62f * sc, cy - 15f * sc,
+            cx - 46f * sc, cy - 55f * sc + breathe
         )
-        canvas.drawPath(p1, facePaint)
-
-        // 4. Graceful Neck & Shoulders
-        p1.reset()
-        p1.moveTo(cx - 78f * sc, cy + 135f * sc)
-        p1.cubicTo(cx - 68f * sc, cy + 88f * sc, cx - 32f * sc, cy + 76f * sc, cx - 22f * sc, cy + 42f * sc + breathe)
-        p1.lineTo(cx + 22f * sc, cy + 42f * sc + breathe)
-        p1.cubicTo(cx + 32f * sc, cy + 76f * sc, cx + 68f * sc, cy + 88f * sc, cx + 78f * sc, cy + 135f * sc)
-        p1.close()
-        facePaint.shader = LinearGradient(
-            cx, cy + 40f * sc, cx, cy + 135f * sc,
-            intArrayOf(Color.argb(175, 125, 211, 252), Color.argb(95, 2, 132, 199), Color.argb(25, 15, 23, 42)),
-            null, Shader.TileMode.CLAMP
+        // Crown of head
+        p2.cubicTo(
+            cx - 34f * sc, cy - 102f * sc + breathe,
+            cx + 12f * sc, cy - 112f * sc + breathe,
+            cx + 34f * sc, cy - 84f * sc + breathe
         )
-        canvas.drawPath(p1, facePaint)
+        // Smooth forehead & bridge of nose
+        p2.cubicTo(
+            cx + 42f * sc, cy - 72f * sc + breathe,
+            cx + 42f * sc, cy - 58f * sc + breathe,
+            cx + 41f * sc, cy - 50f * sc + breathe
+        )
+        // Soft nose tip
+        p2.quadraticTo(
+            cx + 50f * sc, cy - 41f * sc + breathe,
+            cx + 41f * sc, cy - 36f * sc + breathe
+        )
+        // Soft lips & chin curve
+        p2.cubicTo(
+            cx + 45f * sc, cy - 30f * sc + breathe,
+            cx + 44f * sc, cy - 22f * sc + breathe,
+            cx + 38f * sc, cy - 15f * sc + breathe
+        )
+        p2.cubicTo(
+            cx + 33f * sc, cy - 5f * sc + breathe,
+            cx + 18f * sc, cy - 2f * sc + breathe,
+            cx + 12f * sc, cy + 8f * sc + breathe
+        )
+        // Neck & shoulder slope
+        p2.cubicTo(
+            cx + 10f * sc, cy + 32f * sc,
+            cx + 34f * sc, cy + 52f * sc,
+            cx + 82f * sc, cy + 78f * sc
+        )
+        p2.lineTo(cx + 90f * sc, cy + 125f * sc)
+        p2.close()
 
-        // 5. Symmetrical Sculpted Face Oval
-        val fy = cy - 12f * sc + breathe
-        p1.reset()
-        p1.moveTo(cx, fy - 66f * sc)
-        p1.cubicTo(cx + 46f * sc, fy - 66f * sc, cx + 52f * sc, fy - 12f * sc, cx + 44f * sc, fy + 22f * sc)
-        p1.cubicTo(cx + 36f * sc, fy + 48f * sc, cx + 14f * sc, fy + 62f * sc, cx, fy + 62f * sc)
-        p1.cubicTo(cx - 14f * sc, fy + 62f * sc, cx - 36f * sc, fy + 48f * sc, cx - 44f * sc, fy + 22f * sc)
-        p1.cubicTo(cx - 52f * sc, fy - 12f * sc, cx - 46f * sc, fy - 66f * sc, cx, fy - 66f * sc)
-        p1.close()
-
-        facePaint.shader = RadialGradient(
-            cx, fy - 5f * sc, 72f * sc,
+        // Outer Soft Halo
+        auraPaint.shader = RadialGradient(
+            cx, cy - 10f * sc, 150f * sc,
             intArrayOf(
-                Color.argb(225, 224, 242, 254),
-                Color.argb(165, 56, 189, 248),
-                Color.argb(105, 3, 105, 161)
+                Color.argb(if (isSpeaking) 145 else 90, 56, 189, 248),
+                Color.argb(45, 2, 132, 199),
+                Color.TRANSPARENT
             ),
-            floatArrayOf(0f, 0.62f, 1f),
-            Shader.TileMode.CLAMP
+            null, Shader.TileMode.CLAMP
         )
-        canvas.drawPath(p1, facePaint)
+        canvas.drawCircle(cx, cy - 10f * sc, 150f * sc, auraPaint)
 
-        strokePaint.strokeWidth = (1.8f + smoothAmp * 1.2f) * sc
-        strokePaint.color = Color.argb(220, 186, 230, 253)
-        canvas.drawPath(p1, strokePaint)
+        // Translucent Glowing Silhouette Fill
+        silFillPaint.shader = LinearGradient(
+            cx - 50f * sc, cy - 110f * sc, cx + 60f * sc, cy + 120f * sc,
+            intArrayOf(
+                Color.argb(190, 186, 230, 253),
+                Color.argb(135, 14, 165, 233),
+                Color.argb(65, 30, 64, 175)
+            ),
+            null, Shader.TileMode.CLAMP
+        )
+        canvas.drawPath(p2, silFillPaint)
 
-        // 6. Soft Hair Locks Framing Her Face
-        p2.reset()
-        p2.moveTo(cx - 48f * sc, fy - 24f * sc)
-        p2.cubicTo(cx - 44f * sc, fy - 64f * sc, cx - 8f * sc, fy - 76f * sc, cx + 16f * sc, fy - 58f * sc)
-        p2.cubicTo(cx + 34f * sc, fy - 66f * sc, cx + 52f * sc, fy - 46f * sc, cx + 50f * sc, fy - 14f * sc)
-        strokePaint.strokeWidth = 3.2f * sc
-        strokePaint.color = Color.argb(190, 125, 211, 252)
-        canvas.drawPath(p2, strokePaint)
-
-        // 7. Expressive Eyebrows & Glowing Eyes (with natural blinking)
-        val eyeY = fy - 8f * sc
-        val eyeOffsetX = 20f * sc
-        val eyeOpen = (1f - blinkProgress).coerceAtLeast(0.08f)
-
-        for (side in listOf(-1f, 1f)) {
-            val ex = cx + side * eyeOffsetX
-            // Eyebrow
-            p2.reset()
-            p2.moveTo(ex - 11f * sc * side, eyeY - 11f * sc)
-            p2.quadTo(ex, eyeY - 15f * sc, ex + 12f * sc * side, eyeY - 10f * sc)
-            strokePaint.strokeWidth = 1.9f * sc
-            strokePaint.color = Color.argb(210, 224, 242, 254)
-            canvas.drawPath(p2, strokePaint)
-
-            // Eye Almond Shape
-            p2.reset()
-            p2.moveTo(ex - 11f * sc, eyeY)
-            p2.quadTo(ex, eyeY - 7.5f * sc * eyeOpen, ex + 11f * sc, eyeY)
-            p2.quadTo(ex, eyeY + 6.5f * sc * eyeOpen, ex - 11f * sc, eyeY)
-            p2.close()
-            facePaint.shader = null
-            facePaint.color = Color.argb(235, 255, 255, 255)
-            canvas.drawPath(p2, facePaint)
-
-            // Luminous Cyan Iris
-            if (eyeOpen > 0.25f) {
-                facePaint.color = Color.rgb(2, 132, 199)
-                canvas.drawCircle(ex, eyeY, 4.1f * sc, facePaint)
-                facePaint.color = Color.WHITE
-                canvas.drawCircle(ex - 1.3f * sc, eyeY - 1.3f * sc, 1.4f * sc, facePaint)
-            }
-        }
-
-        // 8. Delicate Nose Highlight & Bindi Glow
-        facePaint.shader = null
-        facePaint.color = Color.argb(230, 255, 255, 255)
-        canvas.drawCircle(cx, eyeY - 9f * sc, 1.8f * sc, facePaint)
-
-        p2.reset()
-        p2.moveTo(cx, fy - 2f * sc)
-        p2.lineTo(cx - 2f * sc, fy + 14f * sc)
-        p2.quadTo(cx, fy + 17f * sc, cx + 3f * sc, fy + 14f * sc)
-        strokePaint.strokeWidth = 1.5f * sc
-        strokePaint.color = Color.argb(190, 224, 242, 254)
-        canvas.drawPath(p2, strokePaint)
-
-        // 9. Animated Lip-Sync Mouth (moves smoothly with her voice)
-        val mouthY = fy + 31f * sc
-        val mouthOpen = if (isSpeaking) (smoothAmp * 7.5f * sc).coerceIn(1f * sc, 8.5f * sc) else 1.2f * sc
-
-        // Upper Lip
-        p2.reset()
-        p2.moveTo(cx - 14f * sc, mouthY)
-        p2.quadTo(cx - 5f * sc, mouthY - 4.5f * sc, cx, mouthY - 2.5f * sc)
-        p2.quadTo(cx + 5f * sc, mouthY - 4.5f * sc, cx + 14f * sc, mouthY)
-        p2.quadTo(cx, mouthY + 1.5f * sc, cx - 14f * sc, mouthY)
-        p2.close()
-        facePaint.color = Color.argb(230, 240, 249, 255)
-        canvas.drawPath(p2, facePaint)
-
-        // Lower Lip (opens with speech amplitude)
-        p2.reset()
-        p2.moveTo(cx - 13f * sc, mouthY + 0.5f * sc)
-        p2.quadTo(cx, mouthY + 3.5f * sc + mouthOpen, cx + 13f * sc, mouthY + 0.5f * sc)
-        p2.quadTo(cx, mouthY + 1.2f * sc + mouthOpen * 0.45f, cx - 13f * sc, mouthY + 0.5f * sc)
-        p2.close()
-        facePaint.color = Color.argb(215, 186, 230, 253)
-        canvas.drawPath(p2, facePaint)
+        // Smooth Rim Glow Outline
+        wavePaint.strokeWidth = (2.2f + smoothAmp * 2.0f) * sc
+        wavePaint.color = Color.argb(235, 224, 242, 254)
+        canvas.drawPath(p2, wavePaint)
     }
 
     private fun drawGalaxyMode(canvas: Canvas, w: Float, h: Float) {
@@ -965,12 +898,15 @@ class MainActivity : AppCompatActivity() {
                 if (read > 0) {
                     var sum = 0
                     for (i in 0 until read step 2) {
-                        val sample = (buf[i + 1].toInt() shl 8) or (buf[i].toInt() and 0xFF)
-                        sum += abs(sample)
+                        val s = ((buf[i + 1].toInt() shl 8) or (buf[i].toInt() and 0xFF)).toShort().toInt()
+                        val boosted = (s * 1.6f).toInt().coerceIn(-32768, 32767)
+                        buf[i] = (boosted and 0xFF).toByte()
+                        buf[i + 1] = ((boosted shr 8) and 0xFF).toByte()
+                        sum += abs(boosted)
                     }
                     val level = sum / (read / 2)
                     if (!mayaSpiral.isSpeaking) {
-                        mayaSpiral.targetAmp = (level / 4500f).coerceIn(0.05f, 0.9f)
+                        mayaSpiral.targetAmp = (level / 4000f).coerceIn(0.05f, 0.92f)
                     }
                     val b64 = Base64.encodeToString(buf.copyOf(read), Base64.NO_WRAP)
                     val msg = JSONObject().put("realtimeInput", JSONObject()
