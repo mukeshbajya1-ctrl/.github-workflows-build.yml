@@ -376,10 +376,10 @@ class MayaForegroundService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val client = OkHttpClient.Builder()
-        .connectTimeout(6, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
-        .writeTimeout(6, TimeUnit.SECONDS)
-        .pingInterval(10, TimeUnit.SECONDS)
+        .writeTimeout(8, TimeUnit.SECONDS)
+        .pingInterval(15, TimeUnit.SECONDS)
         .build()
 
     private var webSocket: WebSocket? = null
@@ -581,12 +581,14 @@ class MayaForegroundService : Service() {
             }
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+                setupDone = false
+                micJob?.cancel()
                 if (!userStopped && isRunning) {
                     statusText = "● reconnecting..."
                     notifyUI()
                     handler.postDelayed({
                         if (!userStopped && isRunning) connectGeminiLive(apiKey, isReconnect = true)
-                    }, 800)
+                    }, 1000)
                 } else {
                     stopEverything()
                     stopSelf()
@@ -594,12 +596,14 @@ class MayaForegroundService : Service() {
             }
 
             override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+                setupDone = false
+                micJob?.cancel()
                 if (!userStopped && isRunning) {
                     statusText = "● reconnecting..."
                     notifyUI()
                     handler.postDelayed({
                         if (!userStopped && isRunning) connectGeminiLive(apiKey, isReconnect = true)
-                    }, 800)
+                    }, 1000)
                 } else {
                     stopEverything()
                     stopSelf()
@@ -716,7 +720,7 @@ class MayaForegroundService : Service() {
             .put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
             .put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
             .put("prefixPaddingMs", 20)
-            .put("silenceDurationMs", 80)
+            .put("silenceDurationMs", 120)
         )
 
         return JSONObject().put("setup", JSONObject()
@@ -1027,8 +1031,6 @@ class MayaForegroundService : Service() {
 
             val buf = ByteArray(640) // 20ms frame
             val silenceBytes = ByteArray(640)
-            var wasUserSpeaking = false
-            var silentFramesCount = 0
 
             while (isActive && isRunning && setupDone) {
                 if (System.currentTimeMillis() - lastActivityTime > 30 * 60 * 1000L) {
@@ -1048,24 +1050,13 @@ class MayaForegroundService : Service() {
                     }
                     val level = sum / (read / 2)
 
-                    // Strong noise gate (750) prevents fan/room hum from keeping turn open for 7-8 seconds
-                    if (level >= 750) {
+                    if (level >= 480) {
                         lastActivityTime = System.currentTimeMillis()
-                        wasUserSpeaking = true
-                        silentFramesCount = 0
-                    } else if (wasUserSpeaking) {
-                        silentFramesCount++
-                        // After ~440ms (22 frames x 20ms) of silence, force end-of-speech signal immediately
-                        if (silentFramesCount == 22) {
-                            wasUserSpeaking = false
-                            ws.send("{\"realtimeInput\":{\"audioStreamEnd\":true}}")
-                        }
                     }
-
                     if (!isSpeaking) {
                         currentAmp = (level / 3200f).coerceIn(0.05f, 0.95f)
                     }
-                    val sendBytes = if (level < 750) silenceBytes else buf
+                    val sendBytes = if (level < 480) silenceBytes else buf
                     val b64 = Base64.encodeToString(sendBytes, 0, read, Base64.NO_WRAP)
                     wsSendAudioOrFrame("audio/pcm;rate=16000", b64)
                 }
