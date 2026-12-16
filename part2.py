@@ -319,158 +319,142 @@ class MayaAccessibilityService : AccessibilityService() {
 }
 """)
 
-w("app/src/main/java/com/maya/handsfree/MainActivity.kt", r"""
+w("app/src/main/java/com/maya/handsfree/MayaForegroundService.kt", r"""
 package com.maya.handsfree
 
 import android.Manifest
+import android.app.*
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.res.ColorStateList
-import android.graphics.Bitmap
-import android.graphics.Color
+import android.content.pm.ServiceInfo
 import android.media.*
 import android.net.Uri
-import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
+import android.os.*
 import android.provider.ContactsContract
 import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Base64
-import android.view.View
-import android.widget.*
-import androidx.appcompat.app.AppCompatActivity
-import androidx.camera.core.CameraSelector
-import androidx.camera.core.Preview
-import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.view.PreviewView
-import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.*
 import okhttp3.*
 import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
-class MainActivity : AppCompatActivity() {
-    private lateinit var mayaSpiral: MayaSpiralView
-    private lateinit var btnModeClassic: TextView
-    private lateinit var btnModeGalaxy: TextView
-    private lateinit var keyBar: LinearLayout
-    private lateinit var etApiKey: EditText
-    private lateinit var cameraCard: FrameLayout
-    private lateinit var previewView: PreviewView
-    private lateinit var btnSwitchCam: Button
-    private lateinit var tvSubtitle: TextView
-    private lateinit var tvStatus: TextView
-    private lateinit var btnToggleMaya: Button
-    private lateinit var btnCamera: Button
+class MayaForegroundService : Service() {
+
+    companion object {
+        const val CHANNEL_ID = "maya_live_channel"
+        const val NOTIF_ID = 1001
+        const val ACTION_START = "ACTION_START"
+        const val ACTION_STOP = "ACTION_STOP"
+
+        @Volatile var isRunning = false
+        @Volatile var isSpeaking = false
+        @Volatile var currentAmp = 0f
+        @Volatile var statusText = "● maya is ready"
+        @Volatile var subtitleText = "मैं यहाँ हूँ..."
+
+        var onStateChanged: (() -> Unit)? = null
+        private var instance: MayaForegroundService? = null
+
+        fun sendImageFrame(b64: String) {
+            instance?.pushCameraFrame(b64)
+        }
+    }
 
     private val handler = Handler(Looper.getMainLooper())
     private val client = OkHttpClient.Builder()
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .pingInterval(15, TimeUnit.SECONDS)
         .build()
+
     private var webSocket: WebSocket? = null
     private var audioRecord: AudioRecord? = null
     private var audioTrack: AudioTrack? = null
     private var micJob: Job? = null
-    private var camJob: Job? = null
+    private var wakeLock: PowerManager.WakeLock? = null
 
-    private var liveActive = false
     private var setupDone = false
-    private var cameraOn = false
-    private var useFrontCam = true
-    private var cameraProvider: ProcessCameraProvider? = null
     private val phoneCache = HashMap<String, String>()
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_main)
+    override fun onBind(intent: Intent?): IBinder? = null
 
-        mayaSpiral = findViewById(R.id.mayaSpiral)
-        btnModeClassic = findViewById(R.id.btnModeClassic)
-        btnModeGalaxy = findViewById(R.id.btnModeGalaxy)
-        keyBar = findViewById(R.id.keyBar)
-        etApiKey = findViewById(R.id.etApiKey)
-        cameraCard = findViewById(R.id.cameraCard)
-        previewView = findViewById(R.id.previewView)
-        btnSwitchCam = findViewById(R.id.btnSwitchCam)
-        tvSubtitle = findViewById(R.id.tvSubtitle)
-        tvStatus = findViewById(R.id.tvStatus)
-        btnToggleMaya = findViewById(R.id.btnToggleMaya)
-        btnCamera = findViewById(R.id.btnCamera)
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+        createNotificationChannel()
+    }
 
-        btnModeClassic.setOnClickListener {
-            mayaSpiral.classicAvatarMode = true
-            btnModeClassic.setTextColor(Color.parseColor("#38BDF8"))
-            btnModeGalaxy.setTextColor(Color.parseColor("#64748B"))
-        }
-        btnModeGalaxy.setOnClickListener {
-            mayaSpiral.classicAvatarMode = false
-            btnModeGalaxy.setTextColor(Color.parseColor("#38BDF8"))
-            btnModeClassic.setTextColor(Color.parseColor("#64748B"))
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopEverything()
+            stopSelf()
+            return START_NOT_STICKY
         }
 
-        val prefs = getSharedPreferences("maya", MODE_PRIVATE)
-        val savedKey = prefs.getString("key", "") ?: ""
-        etApiKey.setText(savedKey)
-        if (savedKey.isNotBlank()) keyBar.visibility = View.GONE
+        val apiKey = getSharedPreferences("maya", MODE_PRIVATE).getString("key", "") ?: ""
+        if (apiKey.isBlank()) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
 
-        findViewById<Button>(R.id.btnKeyToggle).setOnClickListener {
-            keyBar.visibility = if (keyBar.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        val notif = buildNotification("माया बैकग्राउंड में सुन रही है...")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        } else {
+            startForeground(NOTIF_ID, notif)
         }
-        findViewById<Button>(R.id.btnSaveKey).setOnClickListener {
-            val k = etApiKey.text.toString().trim()
-            prefs.edit().putString("key", k).apply()
-            if (k.isNotBlank()) keyBar.visibility = View.GONE
-            Toast.makeText(this, "API Key सुरक्षित हो गई", Toast.LENGTH_SHORT).show()
+
+        if (!isRunning) {
+            startLiveSession(apiKey)
         }
-        findViewById<Button>(R.id.btnAccessibility).setOnClickListener {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        }
-        btnToggleMaya.setOnClickListener {
-            if (!liveActive) checkPermsAndStart() else stopLive()
-        }
-        mayaSpiral.setOnClickListener {
-            if (!liveActive) checkPermsAndStart()
-        }
-        btnCamera.setOnClickListener { toggleCamera() }
-        btnSwitchCam.setOnClickListener {
-            useFrontCam = !useFrontCam
-            if (cameraOn) startCameraPreview()
+        return START_STICKY
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val ch = NotificationChannel(CHANNEL_ID, "MAYA Live Voice", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "Background hands-free voice assistant"
+            }
+            getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
         }
     }
 
-    private fun checkPermsAndStart() {
-        val key = etApiKey.text.toString().trim()
-        if (key.isBlank()) {
-            keyBar.visibility = View.VISIBLE
-            Toast.makeText(this, "पहले ऊपर अपनी Gemini API Key डालकर SAVE दबाएं", Toast.LENGTH_LONG).show()
-            return
-        }
-        val perms = arrayOf(
-            Manifest.permission.RECORD_AUDIO,
-            Manifest.permission.CAMERA,
-            Manifest.permission.READ_CONTACTS,
-            Manifest.permission.CALL_PHONE
+    private fun buildNotification(text: String): Notification {
+        val openIntent = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val miss = perms.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
-        if (miss.isNotEmpty()) ActivityCompat.requestPermissions(this, miss.toTypedArray(), 202)
-        else startLive(key)
+        val stopIntent = PendingIntent.getService(
+            this, 1,
+            Intent(this, MayaForegroundService::class.java).apply { action = ACTION_STOP },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("MAYA Live सक्रिय है")
+            .setContentText(text)
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentIntent(openIntent)
+            .setOngoing(true)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "STOP MAYA", stopIntent)
+            .build()
     }
 
-    override fun onRequestPermissionsResult(req: Int, p: Array<out String>, res: IntArray) {
-        super.onRequestPermissionsResult(req, p, res)
-        if (req == 202 && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            val key = etApiKey.text.toString().trim()
-            if (key.isNotBlank()) startLive(key)
-        }
+    private fun updateNotification(text: String) {
+        try {
+            getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(text))
+        } catch (_: Exception) {}
+    }
+
+    private fun notifyUI() {
+        handler.post { onStateChanged?.invoke() }
     }
 
     private fun preloadContacts() {
@@ -492,18 +476,20 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun startLive(apiKey: String) {
-        liveActive = true
+    private fun startLiveSession(apiKey: String) {
+        isRunning = true
         setupDone = false
-        mayaSpiral.isLive = true
-        mayaSpiral.targetAmp = 0.35f
+        currentAmp = 0.35f
+        statusText = "● connecting..."
+        subtitleText = "मैं सुन रही हूँ..."
+        notifyUI()
 
-        btnToggleMaya.text = "TERMINATE"
-        btnToggleMaya.setTextColor(Color.parseColor("#FCA5A5"))
-        btnToggleMaya.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#450A0A"))
-        tvStatus.text = "● connecting..."
-        tvStatus.setTextColor(Color.parseColor("#38BDF8"))
-        tvSubtitle.text = "मैं सुन रही हूँ..."
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Maya::LiveWakeLock").apply {
+                acquire(60 * 60 * 1000L)
+            }
+        } catch (_: Exception) {}
 
         val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         am.mode = AudioManager.MODE_NORMAL
@@ -514,28 +500,24 @@ class MainActivity : AppCompatActivity() {
         connectGeminiLive(apiKey)
     }
 
-    private fun stopLive() {
-        liveActive = false
+    private fun stopEverything() {
+        isRunning = false
         setupDone = false
-        mayaSpiral.isLive = false
-        mayaSpiral.isSpeaking = false
-        mayaSpiral.targetAmp = 0f
+        isSpeaking = false
+        currentAmp = 0f
         micJob?.cancel()
-        camJob?.cancel()
-        try { webSocket?.close(1000, "User stopped") } catch (_: Exception) {}
+        try { webSocket?.close(1000, "Stopped") } catch (_: Exception) {}
         webSocket = null
         try { audioRecord?.stop(); audioRecord?.release() } catch (_: Exception) {}
         audioRecord = null
         try { audioTrack?.stop(); audioTrack?.release() } catch (_: Exception) {}
         audioTrack = null
-        stopCamera()
+        try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) {}
+        wakeLock = null
 
-        btnToggleMaya.text = "START AI"
-        btnToggleMaya.setTextColor(Color.parseColor("#38BDF8"))
-        btnToggleMaya.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#0F172A"))
-        tvStatus.text = "● maya is ready"
-        tvStatus.setTextColor(Color.parseColor("#38BDF8"))
-        tvSubtitle.text = "मैं यहाँ हूँ..."
+        statusText = "● maya is ready"
+        subtitleText = "मैं यहाँ हूँ..."
+        notifyUI()
     }
 
     private fun setupAudioPlayer() {
@@ -580,20 +562,16 @@ class MainActivity : AppCompatActivity() {
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
                 val code = response?.code ?: 0
-                handler.post {
-                    if (liveActive) {
-                        tvSubtitle.text = "Connection error ($code)"
-                        stopLive()
-                    }
-                }
+                subtitleText = "Connection error ($code)"
+                stopEverything()
+                stopSelf()
             }
 
             override fun onClosed(ws: WebSocket, code: Int, reason: String) {
-                handler.post {
-                    if (liveActive) {
-                        tvSubtitle.text = "Session ended ($code)"
-                        stopLive()
-                    }
+                if (isRunning) {
+                    subtitleText = "Session ended ($code)"
+                    stopEverything()
+                    stopSelf()
                 }
             }
         })
@@ -682,7 +660,7 @@ class MainActivity : AppCompatActivity() {
             )
             .put("realtimeInputConfig", vadConfig)
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text",
-                "तुम माया हो—अत्यंत तेज़ और आत्मीय हिंदी सहायक। बिना सोचे तुरंत जवाब दो। जवाब बहुत छोटा रखो (सिर्फ़ 5 से 10 शब्द)। काम वाले आदेश (गाना, व्हाट्सएप, कॉल, वॉल्यूम, ऐप) मिलते ही बिना एक शब्द बोले सीधे टूल चलाओ और बाद में सिर्फ़ 'हो गया' या 'चला दिया' बोलो।$memoryContext"
+                "तुम माया हो—अत्यंत तेज़ और आत्मीय हिंदी सहायक जो बैकग्राउंड में भी हमेशा सुनती है। बिना सोचे तुरंत जवाब दो। जवाब बहुत छोटा रखो (सिर्फ़ 5 से 10 शब्द)। काम वाले आदेश (गाना, व्हाट्सएप, कॉल, वॉल्यूम, ऐप) मिलते ही बिना एक शब्द बोले सीधे टूल चलाओ और बाद में सिर्फ़ 'हो गया' या 'चला दिया' बोलो।$memoryContext"
             ))))
             .put("tools", tools)
         )
@@ -694,17 +672,16 @@ class MainActivity : AppCompatActivity() {
 
             if (obj.has("setupComplete")) {
                 setupDone = true
-                handler.post {
-                    tvStatus.text = "● maya is listening — बोलिए"
-                }
+                statusText = "● maya is listening (background)"
+                updateNotification("सुन रही हूँ — बोलिए")
+                notifyUI()
                 startMicStreaming(ws)
-                if (cameraOn) startCameraStreaming(ws)
 
                 val opening = JSONObject().put("clientContent", JSONObject()
                     .put("turns", JSONArray().put(JSONObject()
                         .put("role", "user")
                         .put("parts", JSONArray().put(JSONObject().put("text",
-                            "सिर्फ़ बोलो: 'जी, बताइए?'"
+                            "प्यारी आवाज़ में सिर्फ़ बोलो: 'जी, मैं सुन रही हूँ, बताइए?'"
                         )))
                     ))
                     .put("turnComplete", true)
@@ -716,13 +693,14 @@ class MainActivity : AppCompatActivity() {
             if (obj.has("serverContent")) {
                 val sc = obj.getJSONObject("serverContent")
                 if (sc.optBoolean("interrupted", false)) {
-                    mayaSpiral.isSpeaking = false
-                    mayaSpiral.targetAmp = 0.1f
+                    isSpeaking = false
+                    currentAmp = 0.1f
                     try {
                         audioTrack?.pause()
                         audioTrack?.flush()
                         audioTrack?.play()
                     } catch (_: Exception) {}
+                    notifyUI()
                 }
                 if (sc.has("modelTurn")) {
                     val parts = sc.getJSONObject("modelTurn").optJSONArray("parts")
@@ -739,29 +717,27 @@ class MainActivity : AppCompatActivity() {
                                         val s = (pcm[j + 1].toInt() shl 8) or (pcm[j].toInt() and 0xFF)
                                         sum += abs(s)
                                     }
-                                    val amp = ((sum / (pcm.size / 2).coerceAtLeast(1)) / 5500f).coerceIn(0.3f, 1.0f)
-                                    mayaSpiral.isSpeaking = true
-                                    mayaSpiral.targetAmp = amp
-                                    handler.post {
-                                        tvStatus.text = "● maya is speaking"
-                                        tvStatus.setTextColor(Color.parseColor("#38BDF8"))
-                                    }
+                                    currentAmp = ((sum / (pcm.size / 2).coerceAtLeast(1)) / 5500f).coerceIn(0.3f, 1.0f)
+                                    isSpeaking = true
+                                    statusText = "● maya is speaking"
+                                    notifyUI()
                                 }
                             }
                             if (p.has("text")) {
                                 val t = p.getString("text").trim()
-                                if (t.isNotEmpty()) handler.post { tvSubtitle.text = t }
+                                if (t.isNotEmpty()) {
+                                    subtitleText = t
+                                    notifyUI()
+                                }
                             }
                         }
                     }
                 }
                 if (sc.optBoolean("turnComplete", false)) {
-                    mayaSpiral.isSpeaking = false
-                    mayaSpiral.targetAmp = 0.08f
-                    handler.post {
-                        tvStatus.text = "● maya is listening — बोलिए"
-                        tvStatus.setTextColor(Color.parseColor("#7DD3FC"))
-                    }
+                    isSpeaking = false
+                    currentAmp = 0.08f
+                    statusText = "● maya is listening (background)"
+                    notifyUI()
                 }
             }
 
@@ -787,6 +763,17 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {}
     }
 
+    private fun pushCameraFrame(b64: String) {
+        if (!isRunning || !setupDone) return
+        val frameMsg = JSONObject().put("realtimeInput", JSONObject()
+            .put("mediaChunks", JSONArray().put(JSONObject()
+                .put("mimeType", "image/jpeg")
+                .put("data", b64)
+            ))
+        )
+        webSocket?.send(frameMsg.toString())
+    }
+
     private fun executePhoneTool(name: String, args: JSONObject): String {
         return when (name) {
             "save_memory" -> {
@@ -801,8 +788,9 @@ class MainActivity : AppCompatActivity() {
             }
             "play_youtube" -> {
                 val q = args.optString("query", "hindi song")
+                subtitleText = "▶ $q"
+                notifyUI()
                 handler.post {
-                    tvSubtitle.text = "▶ $q"
                     val intent = Intent(Intent.ACTION_SEARCH).apply {
                         setPackage("com.google.android.youtube")
                         putExtra("query", q)
@@ -822,8 +810,9 @@ class MainActivity : AppCompatActivity() {
                 if (num != null && msg.isNotBlank()) {
                     var digits = num.replace(Regex("[^0-9]"), "")
                     if (digits.length == 10) digits = "91$digits"
+                    subtitleText = "✉ $contact: $msg"
+                    notifyUI()
                     handler.post {
-                        tvSubtitle.text = "✉ $contact: $msg"
                         val uri = Uri.parse("https://api.whatsapp.com/send?phone=$digits&text=${URLEncoder.encode(msg, "UTF-8")}")
                         startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage("com.whatsapp").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         handler.postDelayed({ MayaAccessibilityService.instance?.clickWhatsAppSend() }, 850)
@@ -837,8 +826,9 @@ class MainActivity : AppCompatActivity() {
                 val contact = args.optString("contact_name", "")
                 val num = findPhoneFast(contact)
                 if (num != null) {
+                    subtitleText = "📞 $contact"
+                    notifyUI()
                     handler.post {
-                        tvSubtitle.text = "📞 $contact"
                         val act = if (ContextCompat.checkSelfPermission(this, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) Intent.ACTION_CALL else Intent.ACTION_DIAL
                         startActivity(Intent(act, Uri.parse("tel:${num.replace(Regex("[^+0-9]"), "")}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     }
@@ -891,7 +881,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             val buf = ByteArray(640)
-            while (isActive && liveActive && setupDone) {
+            while (isActive && isRunning && setupDone) {
                 val read = audioRecord?.read(buf, 0, buf.size) ?: 0
                 if (read > 0) {
                     var sum = 0
@@ -903,8 +893,9 @@ class MainActivity : AppCompatActivity() {
                         sum += abs(boosted)
                     }
                     val level = sum / (read / 2)
-                    if (!mayaSpiral.isSpeaking) {
-                        mayaSpiral.targetAmp = (level / 3800f).coerceIn(0.05f, 0.92f)
+                    if (!isSpeaking) {
+                        currentAmp = (level / 3800f).coerceIn(0.05f, 0.92f)
+                        notifyUI()
                     }
                     val b64 = Base64.encodeToString(buf.copyOf(read), Base64.NO_WRAP)
                     val msg = JSONObject().put("realtimeInput", JSONObject()
@@ -919,6 +910,208 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun findPhoneFast(name: String): String? {
+        val q = name.lowercase().trim()
+        for ((k, v) in phoneCache) {
+            if (k.contains(q) || (q.contains("स्वीटी") && k.contains("sweety"))) return v
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return null
+        contentResolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI, arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER), null, null, null)?.use { c ->
+            while (c.moveToNext()) {
+                val disp = c.getString(0)?.lowercase() ?: ""
+                if (disp.contains(q) || (q.contains("स्वीटी") && disp.contains("sweety"))) return c.getString(1)
+            }
+        }
+        return null
+    }
+
+    override fun onDestroy() {
+        stopEverything()
+        instance = null
+        super.onDestroy()
+    }
+}
+""")
+
+w("app/src/main/java/com/maya/handsfree/MainActivity.kt", r"""
+package com.maya.handsfree
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.util.Base64
+import android.view.View
+import android.widget.*
+import androidx.appcompat.app.AppCompatActivity
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.*
+import java.io.ByteArrayOutputStream
+
+class MainActivity : AppCompatActivity() {
+    private lateinit var mayaSpiral: MayaSpiralView
+    private lateinit var btnModeClassic: TextView
+    private lateinit var btnModeGalaxy: TextView
+    private lateinit var keyBar: LinearLayout
+    private lateinit var etApiKey: EditText
+    private lateinit var cameraCard: FrameLayout
+    private lateinit var previewView: PreviewView
+    private lateinit var btnSwitchCam: Button
+    private lateinit var tvSubtitle: TextView
+    private lateinit var tvStatus: TextView
+    private lateinit var btnToggleMaya: Button
+    private lateinit var btnCamera: Button
+
+    private var camJob: Job? = null
+    private var cameraOn = false
+    private var useFrontCam = true
+    private var cameraProvider: ProcessCameraProvider? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        mayaSpiral = findViewById(R.id.mayaSpiral)
+        btnModeClassic = findViewById(R.id.btnModeClassic)
+        btnModeGalaxy = findViewById(R.id.btnModeGalaxy)
+        keyBar = findViewById(R.id.keyBar)
+        etApiKey = findViewById(R.id.etApiKey)
+        cameraCard = findViewById(R.id.cameraCard)
+        previewView = findViewById(R.id.previewView)
+        btnSwitchCam = findViewById(R.id.btnSwitchCam)
+        tvSubtitle = findViewById(R.id.tvSubtitle)
+        tvStatus = findViewById(R.id.tvStatus)
+        btnToggleMaya = findViewById(R.id.btnToggleMaya)
+        btnCamera = findViewById(R.id.btnCamera)
+
+        btnModeClassic.setOnClickListener {
+            mayaSpiral.classicAvatarMode = true
+            btnModeClassic.setTextColor(Color.parseColor("#38BDF8"))
+            btnModeGalaxy.setTextColor(Color.parseColor("#64748B"))
+        }
+        btnModeGalaxy.setOnClickListener {
+            mayaSpiral.classicAvatarMode = false
+            btnModeGalaxy.setTextColor(Color.parseColor("#38BDF8"))
+            btnModeClassic.setTextColor(Color.parseColor("#64748B"))
+        }
+
+        val prefs = getSharedPreferences("maya", MODE_PRIVATE)
+        val savedKey = prefs.getString("key", "") ?: ""
+        etApiKey.setText(savedKey)
+        if (savedKey.isNotBlank()) keyBar.visibility = View.GONE
+
+        findViewById<Button>(R.id.btnKeyToggle).setOnClickListener {
+            keyBar.visibility = if (keyBar.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        }
+        findViewById<Button>(R.id.btnSaveKey).setOnClickListener {
+            val k = etApiKey.text.toString().trim()
+            prefs.edit().putString("key", k).apply()
+            if (k.isNotBlank()) keyBar.visibility = View.GONE
+            Toast.makeText(this, "API Key सुरक्षित हो गई", Toast.LENGTH_SHORT).show()
+        }
+        findViewById<Button>(R.id.btnAccessibility).setOnClickListener {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+        btnToggleMaya.setOnClickListener {
+            if (!MayaForegroundService.isRunning) checkPermsAndStart() else stopBackgroundMaya()
+        }
+        mayaSpiral.setOnClickListener {
+            if (!MayaForegroundService.isRunning) checkPermsAndStart()
+        }
+        btnCamera.setOnClickListener { toggleCamera() }
+        btnSwitchCam.setOnClickListener {
+            useFrontCam = !useFrontCam
+            if (cameraOn) startCameraPreview()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        MayaForegroundService.onStateChanged = { syncUIWithService() }
+        syncUIWithService()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        MayaForegroundService.onStateChanged = null
+    }
+
+    private fun syncUIWithService() {
+        val active = MayaForegroundService.isRunning
+        mayaSpiral.isLive = active
+        mayaSpiral.isSpeaking = MayaForegroundService.isSpeaking
+        mayaSpiral.targetAmp = MayaForegroundService.currentAmp
+        tvStatus.text = MayaForegroundService.statusText
+        tvSubtitle.text = MayaForegroundService.subtitleText
+
+        if (active) {
+            btnToggleMaya.text = "TERMINATE"
+            btnToggleMaya.setTextColor(Color.parseColor("#FCA5A5"))
+            btnToggleMaya.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#450A0A"))
+            tvStatus.setTextColor(Color.parseColor("#38BDF8"))
+        } else {
+            btnToggleMaya.text = "START AI"
+            btnToggleMaya.setTextColor(Color.parseColor("#38BDF8"))
+            btnToggleMaya.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#0F172A"))
+            tvStatus.setTextColor(Color.parseColor("#38BDF8"))
+        }
+    }
+
+    private fun checkPermsAndStart() {
+        val key = etApiKey.text.toString().trim()
+        if (key.isBlank()) {
+            keyBar.visibility = View.VISIBLE
+            Toast.makeText(this, "पहले ऊपर अपनी Gemini API Key डालकर SAVE दबाएं", Toast.LENGTH_LONG).show()
+            return
+        }
+        getSharedPreferences("maya", MODE_PRIVATE).edit().putString("key", key).apply()
+
+        val perms = mutableListOf(
+            Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.CAMERA,
+            Manifest.permission.READ_CONTACTS,
+            Manifest.permission.CALL_PHONE
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            perms.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val miss = perms.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+        if (miss.isNotEmpty()) ActivityCompat.requestPermissions(this, miss.toTypedArray(), 202)
+        else startBackgroundMaya()
+    }
+
+    override fun onRequestPermissionsResult(req: Int, p: Array<out String>, res: IntArray) {
+        super.onRequestPermissionsResult(req, p, res)
+        if (req == 202 && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            startBackgroundMaya()
+        }
+    }
+
+    private fun startBackgroundMaya() {
+        val intent = Intent(this, MayaForegroundService::class.java).apply {
+            action = MayaForegroundService.ACTION_START
+        }
+        ContextCompat.startForegroundService(this, intent)
+    }
+
+    private fun stopBackgroundMaya() {
+        stopCamera()
+        val intent = Intent(this, MayaForegroundService::class.java).apply {
+            action = MayaForegroundService.ACTION_STOP
+        }
+        startService(intent)
+    }
+
     private fun toggleCamera() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), 203)
@@ -928,7 +1121,7 @@ class MainActivity : AppCompatActivity() {
         if (cameraOn) {
             cameraCard.visibility = View.VISIBLE
             startCameraPreview()
-            if (setupDone) webSocket?.let { startCameraStreaming(it) }
+            startCameraStreaming()
         } else {
             stopCamera()
         }
@@ -954,43 +1147,21 @@ class MainActivity : AppCompatActivity() {
         }, ContextCompat.getMainExecutor(this))
     }
 
-    private fun startCameraStreaming(ws: WebSocket) {
+    private fun startCameraStreaming() {
         camJob?.cancel()
         camJob = CoroutineScope(Dispatchers.IO).launch {
-            while (isActive && liveActive && cameraOn && setupDone) {
+            while (isActive && cameraOn) {
                 delay(800)
+                if (!MayaForegroundService.isRunning) continue
                 val bmp = withContext(Dispatchers.Main) { previewView.bitmap } ?: continue
                 val scaled = Bitmap.createScaledBitmap(bmp, 480, 360, true)
                 val out = ByteArrayOutputStream()
                 scaled.compress(Bitmap.CompressFormat.JPEG, 60, out)
                 val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-                val frameMsg = JSONObject().put("realtimeInput", JSONObject()
-                    .put("mediaChunks", JSONArray().put(JSONObject()
-                        .put("mimeType", "image/jpeg")
-                        .put("data", b64)
-                    ))
-                )
-                ws.send(frameMsg.toString())
+                MayaForegroundService.sendImageFrame(b64)
             }
         }
     }
-
-    private fun findPhoneFast(name: String): String? {
-        val q = name.lowercase().trim()
-        for ((k, v) in phoneCache) {
-            if (k.contains(q) || (q.contains("स्वीटी") && k.contains("sweety"))) return v
-        }
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return null
-        contentResolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI, arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER), null, null, null)?.use { c ->
-            while (c.moveToNext()) {
-                val disp = c.getString(0)?.lowercase() ?: ""
-                if (disp.contains(q) || (q.contains("स्वीटी") && disp.contains("sweety"))) return c.getString(1)
-            }
-        }
-        return null
-    }
-
-    override fun onDestroy() { super.onDestroy(); stopLive() }
 }
 """)
 print("PART 2 OK")
