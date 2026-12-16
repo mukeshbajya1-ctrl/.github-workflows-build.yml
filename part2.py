@@ -62,18 +62,22 @@ class MayaSpiralView @JvmOverloads constructor(
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
-        smoothAmp += (targetAmp - smoothAmp) * 0.28f
-        phase += if (isSpeaking) 0.095f else if (isLive) 0.05f else 0.025f
+        // Read live amplitude directly from background service for 60fps smoothness
+        val liveAmp = if (MayaForegroundService.isRunning) MayaForegroundService.currentAmp else targetAmp
+        val speaking = if (MayaForegroundService.isRunning) MayaForegroundService.isSpeaking else isSpeaking
+
+        smoothAmp += (liveAmp - smoothAmp) * 0.3f
+        phase += if (speaking) 0.095f else if (MayaForegroundService.isRunning) 0.05f else 0.025f
 
         if (classicAvatarMode) {
-            drawEtherealMayaSilhouette(canvas, w, h)
+            drawEtherealMayaSilhouette(canvas, w, h, speaking)
         } else {
             drawGalaxyMode(canvas, w, h)
         }
         postInvalidateOnAnimation()
     }
 
-    private fun drawEtherealMayaSilhouette(canvas: Canvas, w: Float, h: Float) {
+    private fun drawEtherealMayaSilhouette(canvas: Canvas, w: Float, h: Float, speaking: Boolean) {
         val cx = w * 0.50f
         val cy = h * 0.46f
         val sc = min(w, h) / 420f
@@ -82,7 +86,7 @@ class MayaSpiralView @JvmOverloads constructor(
         bgPaint.shader = RadialGradient(
             cx, cy, max(w, h) * 0.65f,
             intArrayOf(
-                Color.argb(if (isSpeaking) 115 else 70, 14, 165, 233),
+                Color.argb(if (speaking) 115 else 70, 14, 165, 233),
                 Color.argb(40, 30, 58, 138),
                 Color.rgb(3, 7, 18)
             ),
@@ -151,7 +155,7 @@ class MayaSpiralView @JvmOverloads constructor(
         auraPaint.shader = RadialGradient(
             cx, cy - 10f * sc, 150f * sc,
             intArrayOf(
-                Color.argb(if (isSpeaking) 145 else 90, 56, 189, 248),
+                Color.argb(if (speaking) 145 else 90, 56, 189, 248),
                 Color.argb(45, 2, 132, 199),
                 Color.TRANSPARENT
             ),
@@ -329,6 +333,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.*
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
 import android.net.Uri
 import android.os.*
 import android.provider.ContactsContract
@@ -377,6 +383,8 @@ class MayaForegroundService : Service() {
     private var webSocket: WebSocket? = null
     private var audioRecord: AudioRecord? = null
     private var audioTrack: AudioTrack? = null
+    private var aec: AcousticEchoCanceler? = null
+    private var ns: NoiseSuppressor? = null
     private var micJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
@@ -492,7 +500,7 @@ class MayaForegroundService : Service() {
         } catch (_: Exception) {}
 
         val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        am.mode = AudioManager.MODE_NORMAL
+        am.mode = AudioManager.MODE_IN_COMMUNICATION
         am.isSpeakerphoneOn = true
 
         preloadContacts()
@@ -508,12 +516,17 @@ class MayaForegroundService : Service() {
         micJob?.cancel()
         try { webSocket?.close(1000, "Stopped") } catch (_: Exception) {}
         webSocket = null
+        try { aec?.release(); ns?.release() } catch (_: Exception) {}
+        aec = null; ns = null
         try { audioRecord?.stop(); audioRecord?.release() } catch (_: Exception) {}
         audioRecord = null
         try { audioTrack?.stop(); audioTrack?.release() } catch (_: Exception) {}
         audioTrack = null
         try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) {}
         wakeLock = null
+
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        am.mode = AudioManager.MODE_NORMAL
 
         statusText = "● maya is ready"
         subtitleText = "मैं यहाँ हूँ..."
@@ -523,10 +536,10 @@ class MayaForegroundService : Service() {
     private fun setupAudioPlayer() {
         val outRate = 24000
         val minBuf = AudioTrack.getMinBufferSize(outRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        audioTrack = AudioTrack.Builder()
+        val builder = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
             )
@@ -539,7 +552,10 @@ class MayaForegroundService : Service() {
             )
             .setBufferSizeInBytes(minBuf)
             .setTransferMode(AudioTrack.MODE_STREAM)
-            .build()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+        }
+        audioTrack = builder.build()
         audioTrack?.play()
     }
 
@@ -645,8 +661,8 @@ class MayaForegroundService : Service() {
             .put("disabled", false)
             .put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
             .put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
-            .put("prefixPaddingMs", 60)
-            .put("silenceDurationMs", 200)
+            .put("prefixPaddingMs", 40)
+            .put("silenceDurationMs", 150)
         )
 
         return JSONObject().put("setup", JSONObject()
@@ -660,7 +676,7 @@ class MayaForegroundService : Service() {
             )
             .put("realtimeInputConfig", vadConfig)
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text",
-                "तुम माया हो—अत्यंत तेज़ और आत्मीय हिंदी सहायक जो बैकग्राउंड में भी हमेशा सुनती है। बिना सोचे तुरंत जवाब दो। जवाब बहुत छोटा रखो (सिर्फ़ 5 से 10 शब्द)। काम वाले आदेश (गाना, व्हाट्सएप, कॉल, वॉल्यूम, ऐप) मिलते ही बिना एक शब्द बोले सीधे टूल चलाओ और बाद में सिर्फ़ 'हो गया' या 'चला दिया' बोलो।$memoryContext"
+                "तुम माया हो—अत्यंत तेज़ और आत्मीय हिंदी सहायक। बिना सोचे तुरंत जवाब दो। जवाब बहुत छोटा रखो (सिर्फ़ 4 से 8 शब्द)। काम वाले आदेश (गाना, व्हाट्सएप, कॉल, वॉल्यूम, ऐप) मिलते ही बिना एक शब्द बोले सीधे टूल चलाओ और बाद में सिर्फ़ 'हो गया' बोलो।$memoryContext"
             ))))
             .put("tools", tools)
         )
@@ -681,7 +697,7 @@ class MayaForegroundService : Service() {
                     .put("turns", JSONArray().put(JSONObject()
                         .put("role", "user")
                         .put("parts", JSONArray().put(JSONObject().put("text",
-                            "प्यारी आवाज़ में सिर्फ़ बोलो: 'जी, मैं सुन रही हूँ, बताइए?'"
+                            "प्यारी आवाज़ में सिर्फ़ बोलो: 'जी, बताइए?'"
                         )))
                     ))
                     .put("turnComplete", true)
@@ -694,7 +710,7 @@ class MayaForegroundService : Service() {
                 val sc = obj.getJSONObject("serverContent")
                 if (sc.optBoolean("interrupted", false)) {
                     isSpeaking = false
-                    currentAmp = 0.1f
+                    currentAmp = 0.08f
                     try {
                         audioTrack?.pause()
                         audioTrack?.flush()
@@ -718,9 +734,11 @@ class MayaForegroundService : Service() {
                                         sum += abs(s)
                                     }
                                     currentAmp = ((sum / (pcm.size / 2).coerceAtLeast(1)) / 5500f).coerceIn(0.3f, 1.0f)
-                                    isSpeaking = true
-                                    statusText = "● maya is speaking"
-                                    notifyUI()
+                                    if (!isSpeaking) {
+                                        isSpeaking = true
+                                        statusText = "● maya is speaking"
+                                        notifyUI()
+                                    }
                                 }
                             }
                             if (p.has("text")) {
@@ -735,7 +753,7 @@ class MayaForegroundService : Service() {
                 }
                 if (sc.optBoolean("turnComplete", false)) {
                     isSpeaking = false
-                    currentAmp = 0.08f
+                    currentAmp = 0.06f
                     statusText = "● maya is listening (background)"
                     notifyUI()
                 }
@@ -871,9 +889,18 @@ class MayaForegroundService : Service() {
             val inRate = 16000
             val minBuf = AudioRecord.getMinBufferSize(inRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             try {
-                audioRecord = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, inRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf)
+                audioRecord = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, inRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf)
                 if (audioRecord?.state != AudioRecord.STATE_INITIALIZED) {
                     audioRecord = AudioRecord(MediaRecorder.AudioSource.MIC, inRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf)
+                }
+                val sessionId = audioRecord?.audioSessionId ?: 0
+                if (sessionId != 0) {
+                    if (AcousticEchoCanceler.isAvailable()) {
+                        aec = AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
+                    }
+                    if (NoiseSuppressor.isAvailable()) {
+                        ns = NoiseSuppressor.create(sessionId)?.apply { enabled = true }
+                    }
                 }
                 audioRecord?.startRecording()
             } catch (_: Exception) {
@@ -881,23 +908,22 @@ class MayaForegroundService : Service() {
             }
 
             val buf = ByteArray(640)
+            val silenceBytes = ByteArray(640)
             while (isActive && isRunning && setupDone) {
                 val read = audioRecord?.read(buf, 0, buf.size) ?: 0
                 if (read > 0) {
                     var sum = 0
                     for (i in 0 until read step 2) {
                         val s = ((buf[i + 1].toInt() shl 8) or (buf[i].toInt() and 0xFF)).toShort().toInt()
-                        val boosted = (s * 1.5f).toInt().coerceIn(-32768, 32767)
-                        buf[i] = (boosted and 0xFF).toByte()
-                        buf[i + 1] = ((boosted shr 8) and 0xFF).toByte()
-                        sum += abs(boosted)
+                        sum += abs(s)
                     }
                     val level = sum / (read / 2)
                     if (!isSpeaking) {
-                        currentAmp = (level / 3800f).coerceIn(0.05f, 0.92f)
-                        notifyUI()
+                        currentAmp = (level / 3200f).coerceIn(0.05f, 0.95f)
                     }
-                    val b64 = Base64.encodeToString(buf.copyOf(read), Base64.NO_WRAP)
+                    // Noise gate: suppress low background fan noise (< 320) so server VAD detects end-of-speech instantly
+                    val sendBytes = if (level < 320) silenceBytes.copyOf(read) else buf.copyOf(read)
+                    val b64 = Base64.encodeToString(sendBytes, Base64.NO_WRAP)
                     val msg = JSONObject().put("realtimeInput", JSONObject()
                         .put("mediaChunks", JSONArray().put(JSONObject()
                             .put("mimeType", "audio/pcm;rate=16000")
