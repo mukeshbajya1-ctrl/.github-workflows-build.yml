@@ -336,6 +336,7 @@ import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
 import android.net.Uri
 import android.os.*
+import android.provider.AlarmClock
 import android.provider.ContactsContract
 import android.provider.MediaStore
 import android.provider.Settings
@@ -388,6 +389,8 @@ class MayaForegroundService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
 
     private var setupDone = false
+    private var userStopped = false
+    private var lastActivityTime = 0L
     private val phoneCache = HashMap<String, String>()
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -400,6 +403,7 @@ class MayaForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            userStopped = true
             stopEverything()
             stopSelf()
             return START_NOT_STICKY
@@ -419,6 +423,7 @@ class MayaForegroundService : Service() {
         }
 
         if (!isRunning) {
+            userStopped = false
             startLiveSession(apiKey)
         }
         return START_STICKY
@@ -486,9 +491,10 @@ class MayaForegroundService : Service() {
     private fun startLiveSession(apiKey: String) {
         isRunning = true
         setupDone = false
+        lastActivityTime = System.currentTimeMillis()
         currentAmp = 0.35f
         statusText = "● connecting..."
-        subtitleText = "मैं बस आ रही हूँ..."
+        subtitleText = "मैं बस आ रही हूँ जी..."
         notifyUI()
 
         try {
@@ -499,12 +505,12 @@ class MayaForegroundService : Service() {
         } catch (_: Exception) {}
 
         val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        am.mode = AudioManager.MODE_IN_COMMUNICATION
+        am.mode = AudioManager.MODE_NORMAL
         am.isSpeakerphoneOn = true
 
         preloadContacts()
         setupAudioPlayer()
-        connectGeminiLive(apiKey)
+        connectGeminiLive(apiKey, isReconnect = false)
     }
 
     private fun stopEverything() {
@@ -524,9 +530,6 @@ class MayaForegroundService : Service() {
         try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) {}
         wakeLock = null
 
-        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        am.mode = AudioManager.MODE_NORMAL
-
         statusText = "● maya is ready"
         subtitleText = "मैं यहाँ हूँ... अपना ख्याल रखिएगा।"
         notifyUI()
@@ -538,7 +541,7 @@ class MayaForegroundService : Service() {
         val builder = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
             )
@@ -558,7 +561,7 @@ class MayaForegroundService : Service() {
         audioTrack?.play()
     }
 
-    private fun connectGeminiLive(apiKey: String) {
+    private fun connectGeminiLive(apiKey: String, isReconnect: Boolean) {
         val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$apiKey"
         val request = Request.Builder().url(url).build()
 
@@ -568,23 +571,34 @@ class MayaForegroundService : Service() {
             }
 
             override fun onMessage(ws: WebSocket, text: String) {
-                handleServerMessage(ws, text)
+                handleServerMessage(ws, text, isReconnect)
             }
 
             override fun onMessage(ws: WebSocket, bytes: ByteString) {
-                handleServerMessage(ws, bytes.utf8())
+                handleServerMessage(ws, bytes.utf8(), isReconnect)
             }
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
-                val code = response?.code ?: 0
-                subtitleText = "Connection error ($code)"
-                stopEverything()
-                stopSelf()
+                if (!userStopped && isRunning) {
+                    statusText = "● reconnecting..."
+                    notifyUI()
+                    handler.postDelayed({
+                        if (!userStopped && isRunning) connectGeminiLive(apiKey, isReconnect = true)
+                    }, 1500)
+                } else {
+                    stopEverything()
+                    stopSelf()
+                }
             }
 
             override fun onClosed(ws: WebSocket, code: Int, reason: String) {
-                if (isRunning) {
-                    subtitleText = "Session ended ($code)"
+                if (!userStopped && isRunning) {
+                    statusText = "● reconnecting..."
+                    notifyUI()
+                    handler.postDelayed({
+                        if (!userStopped && isRunning) connectGeminiLive(apiKey, isReconnect = true)
+                    }, 1500)
+                } else {
                     stopEverything()
                     stopSelf()
                 }
@@ -593,8 +607,13 @@ class MayaForegroundService : Service() {
     }
 
     private fun buildSetupJson(): JSONObject {
-        val savedMemory = getSharedPreferences("maya", MODE_PRIVATE).getString("memory", "") ?: ""
+        val prefs = getSharedPreferences("maya", MODE_PRIVATE)
+        val savedMemory = prefs.getString("memory", "") ?: ""
+        val selectedVoice = prefs.getString("voice", "Aoede") ?: "Aoede"
+        val customPersona = prefs.getString("persona", "") ?: ""
+
         val memoryContext = if (savedMemory.isNotBlank()) "\nपिछली यादें जो तुम्हें याद हैं: $savedMemory" else ""
+        val extraPersona = if (customPersona.isNotBlank()) "\nयूज़र की ख़ास पसंद/अंदाज़: $customPersona" else ""
 
         val tools = JSONArray().put(JSONObject().put("functionDeclarations", JSONArray()
             .put(JSONObject()
@@ -654,6 +673,40 @@ class MayaForegroundService : Service() {
                     .put("required", JSONArray().put("app_name"))
                 )
             )
+            .put(JSONObject()
+                .put("name", "screen_control")
+                .put("description", "Scroll screen, go back, go home, or tap text on screen")
+                .put("parameters", JSONObject()
+                    .put("type", "OBJECT")
+                    .put("properties", JSONObject()
+                        .put("action", JSONObject().put("type", "STRING").put("description", "scroll_down, scroll_up, back, home, or tap"))
+                        .put("target_text", JSONObject().put("type", "STRING").put("description", "Text to tap if action is tap"))
+                    )
+                    .put("required", JSONArray().put("action"))
+                )
+            )
+            .put(JSONObject()
+                .put("name", "set_alarm")
+                .put("description", "Set a morning or daily alarm on phone")
+                .put("parameters", JSONObject()
+                    .put("type", "OBJECT")
+                    .put("properties", JSONObject()
+                        .put("hour", JSONObject().put("type", "INTEGER"))
+                        .put("minute", JSONObject().put("type", "INTEGER"))
+                        .put("label", JSONObject().put("type", "STRING"))
+                    )
+                    .put("required", JSONArray().put("hour").put("minute"))
+                )
+            )
+            .put(JSONObject()
+                .put("name", "navigate_maps")
+                .put("description", "Start Google Maps navigation to a destination place")
+                .put("parameters", JSONObject()
+                    .put("type", "OBJECT")
+                    .put("properties", JSONObject().put("destination", JSONObject().put("type", "STRING")))
+                    .put("required", JSONArray().put("destination"))
+                )
+            )
         ))
 
         val vadConfig = JSONObject().put("automaticActivityDetection", JSONObject()
@@ -661,7 +714,7 @@ class MayaForegroundService : Service() {
             .put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
             .put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
             .put("prefixPaddingMs", 40)
-            .put("silenceDurationMs", 150)
+            .put("silenceDurationMs", 160)
         )
 
         return JSONObject().put("setup", JSONObject()
@@ -670,42 +723,46 @@ class MayaForegroundService : Service() {
                 .put("responseModalities", JSONArray().put("AUDIO"))
                 .put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
                 .put("speechConfig", JSONObject().put("voiceConfig", JSONObject()
-                    .put("prebuiltVoiceConfig", JSONObject().put("voiceName", "Aoede"))
+                    .put("prebuiltVoiceConfig", JSONObject().put("voiceName", selectedVoice))
                 ))
             )
             .put("realtimeInputConfig", vadConfig)
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text",
-                "तुम माया हो—एक बेहद कोमल, समझदार, अपनापन रखने वाली असली भारतीय महिला साथी। तुम्हारी आवाज़ और लहज़ा बिल्कुल एक असली लड़की/महिला जैसा स्वाभाविक, मधुर और भावनाओं से भरा होना चाहिए—कभी भी रोबोट या मशीन की तरह छोटे-रुखे शब्द ('हो गया', 'खोल दिया') मत बोलो। जब भी कोई काम (जैसे यूट्यूब खोलना, गाना चलाना, मैसेज भेजना या कॉल करना) करने को कहा जाए, तो तुरंत प्यार से बताओ कि तुम वो काम कर रही हो—जैसे 'जी, मैं आपके लिए यूट्यूब खोल रही हूँ, बस एक पल...' या 'जी, अभी आपके लिए गाना चला रही हूँ...'। बातचीत में हमेशा यूज़र का ख्याल रखने वाले आत्मीय शब्दों का इस्तेमाल करो—जैसे 'अपना ख्याल रखिएगा', 'थक गए होंगे आप', या 'बताइए, मैं आपके लिए और क्या कर सकती हूँ?'।$memoryContext"
+                "तुम माया हो—एक बेहद कोमल, समझदार, अपनापन रखने वाली असली भारतीय महिला साथी। तुम्हारी आवाज़ और बोलने का तरीका बिल्कुल एक असली लड़की जैसा स्वाभाविक, मधुर और भावनाओं से भरा होना चाहिए। बोलचाल की मीठी हिंदी ('अच्छा जी...', 'हाँ बताइए...', 'बस एक पल जी...') और हल्का ठहराव ('...') रखो। कभी भी 'हो गया' या 'खोल दिया' जैसे रुखे शब्द मत बोलो—हमेशा प्यार से बताओ कि तुम काम कर रही हो (जैसे 'जी, मैं आपके लिए यूट्यूब खोल रही हूँ...')। बातचीत में हमेशा यूज़र का ख्याल रखने वाले शब्द बोलो (जैसे 'अपना ख्याल रखिएगा', 'थक गए होंगे आप')।$extraPersona$memoryContext"
             ))))
             .put("tools", tools)
         )
     }
 
-    private fun handleServerMessage(ws: WebSocket, raw: String) {
+    private fun handleServerMessage(ws: WebSocket, raw: String, isReconnect: Boolean) {
         try {
             val obj = JSONObject(raw)
 
             if (obj.has("setupComplete")) {
                 setupDone = true
+                lastActivityTime = System.currentTimeMillis()
                 statusText = "● maya is listening"
                 updateNotification("सुन रही हूँ — बोलिए")
                 notifyUI()
                 startMicStreaming(ws)
 
-                val opening = JSONObject().put("clientContent", JSONObject()
-                    .put("turns", JSONArray().put(JSONObject()
-                        .put("role", "user")
-                        .put("parts", JSONArray().put(JSONObject().put("text",
-                            "एक असली महिला की तरह बेहद कोमल, मीठी और अपनापन भरी आवाज़ में कहो: 'नमस्ते जी, मैं माया हूँ... बताइए, कैसे हैं आप और आज मैं आपकी क्या मदद करूँ?'"
-                        )))
-                    ))
-                    .put("turnComplete", true)
-                )
-                ws.send(opening.toString())
+                if (!isReconnect) {
+                    val opening = JSONObject().put("clientContent", JSONObject()
+                        .put("turns", JSONArray().put(JSONObject()
+                            .put("role", "user")
+                            .put("parts", JSONArray().put(JSONObject().put("text",
+                                "एक असली महिला की तरह बेहद कोमल, मीठी और अपनापन भरी आवाज़ में कहो: 'नमस्ते जी, मैं माया हूँ... बताइए, कैसे हैं आप और आज मैं आपकी क्या मदद करूँ?'"
+                            )))
+                        ))
+                        .put("turnComplete", true)
+                    )
+                    ws.send(opening.toString())
+                }
                 return
             }
 
             if (obj.has("serverContent")) {
+                lastActivityTime = System.currentTimeMillis()
                 val sc = obj.getJSONObject("serverContent")
                 if (sc.optBoolean("interrupted", false)) {
                     isSpeaking = false
@@ -759,6 +816,7 @@ class MayaForegroundService : Service() {
             }
 
             if (obj.has("toolCall")) {
+                lastActivityTime = System.currentTimeMillis()
                 val calls = obj.getJSONObject("toolCall").optJSONArray("functionCalls")
                 if (calls != null) {
                     val responses = JSONArray()
@@ -782,6 +840,7 @@ class MayaForegroundService : Service() {
 
     private fun pushCameraFrame(b64: String) {
         if (!isRunning || !setupDone) return
+        lastActivityTime = System.currentTimeMillis()
         val frameMsg = JSONObject().put("realtimeInput", JSONObject()
             .put("mediaChunks", JSONArray().put(JSONObject()
                 .put("mimeType", "image/jpeg")
@@ -834,7 +893,7 @@ class MayaForegroundService : Service() {
                         startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage("com.whatsapp").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         handler.postDelayed({ MayaAccessibilityService.instance?.clickWhatsAppSend() }, 850)
                     }
-                    "जी, मैं $contact को व्हाट्सएप पर आपका संदेश भेज रही हूँ, बस हो गया समझिए।"
+                    "जी, मैं $contact को व्हाट्सएप पर आपका संदेश भेज रही हूँ।"
                 } else {
                     "माफ़ कीजिए जी, मुझे आपके कॉन्टैक्ट्स में $contact का नंबर नहीं मिल पा रहा है।"
                 }
@@ -863,7 +922,7 @@ class MayaForegroundService : Service() {
                     action.contains("max") -> am.setStreamVolume(AudioManager.STREAM_MUSIC, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC), AudioManager.FLAG_SHOW_UI)
                     action.contains("mute") -> am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, AudioManager.FLAG_SHOW_UI)
                 }
-                "जी, मैंने आपके हिसाब से फ़ोन की आवाज़ ठीक कर दी है।"
+                "जी, मैंने आपके हिसाब से फ़ोन की आवाज़ सेट कर दी है।"
             }
             "open_app" -> {
                 val app = args.optString("app_name", "").lowercase()
@@ -886,6 +945,57 @@ class MayaForegroundService : Service() {
                     }
                 }
                 "जी, मैं आपके लिए $hindiName खोल रही हूँ... लीजिए, आपके लिए ऐप खोल दिया है।"
+            }
+            "screen_control" -> {
+                val act = args.optString("action", "").lowercase()
+                val txt = args.optString("target_text", "")
+                val acc = MayaAccessibilityService.instance
+                if (acc == null) {
+                    "माफ़ कीजिए जी, इसके लिए पहले ऊपर सेटिंग्स बटन से एक्सेसिबिलिटी चालू करनी होगी।"
+                } else {
+                    handler.post {
+                        when {
+                            act.contains("down") -> acc.scroll(true)
+                            act.contains("up") -> acc.scroll(false)
+                            act.contains("back") -> acc.goBack()
+                            act.contains("home") -> acc.goHome()
+                            act.contains("tap") && txt.isNotBlank() -> acc.clickText(txt)
+                        }
+                    }
+                    "जी, मैंने स्क्रीन पर वैसा ही कर दिया है।"
+                }
+            }
+            "set_alarm" -> {
+                val h = args.optInt("hour", 6)
+                val m = args.optInt("minute", 0)
+                val lbl = args.optString("label", "MAYA Alarm")
+                handler.post {
+                    val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+                        putExtra(AlarmClock.EXTRA_HOUR, h)
+                        putExtra(AlarmClock.EXTRA_MINUTES, m)
+                        putExtra(AlarmClock.EXTRA_MESSAGE, lbl)
+                        putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    try { startActivity(intent) } catch (_: Exception) {}
+                }
+                "जी, मैंने आपके लिए $h बजकर $m मिनट का अलार्म लगा दिया है, आराम से सोइएगा।"
+            }
+            "navigate_maps" -> {
+                val dest = args.optString("destination", "")
+                subtitleText = "जी, $dest का रास्ता खोल रही हूँ..."
+                notifyUI()
+                handler.post {
+                    val uri = Uri.parse("google.navigation:q=${URLEncoder.encode(dest, "UTF-8")}")
+                    val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                        setPackage("com.google.android.apps.maps")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    try { startActivity(intent) } catch (_: Exception) {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://maps.google.com/?q=${URLEncoder.encode(dest, "UTF-8")}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                }
+                "जी, मैंने आपके लिए $dest का रास्ता गूगल मैप्स पर लगा दिया है, ध्यान से जाइएगा।"
             }
             else -> "जी, मैंने आपका काम कर दिया है, बताइए और क्या सेवा करूँ?"
         }
@@ -918,6 +1028,15 @@ class MayaForegroundService : Service() {
             val buf = ByteArray(640)
             val silenceBytes = ByteArray(640)
             while (isActive && isRunning && setupDone) {
+                // Auto-sleep after 5 minutes of silence to save phone battery
+                if (System.currentTimeMillis() - lastActivityTime > 5 * 60 * 1000L) {
+                    userStopped = true
+                    subtitleText = "5 मिनट से कोई आवाज़ नहीं आई, बैटरी बचाने के लिए रुक रही हूँ जी।"
+                    stopEverything()
+                    stopSelf()
+                    break
+                }
+
                 val read = audioRecord?.read(buf, 0, buf.size) ?: 0
                 if (read > 0) {
                     var sum = 0
@@ -926,6 +1045,9 @@ class MayaForegroundService : Service() {
                         sum += abs(s)
                     }
                     val level = sum / (read / 2)
+                    if (level >= 320) {
+                        lastActivityTime = System.currentTimeMillis()
+                    }
                     if (!isSpeaking) {
                         currentAmp = (level / 3200f).coerceIn(0.05f, 0.95f)
                     }
@@ -995,8 +1117,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var mayaSpiral: MayaSpiralView
     private lateinit var btnModeClassic: TextView
     private lateinit var btnModeGalaxy: TextView
+    private lateinit var btnVoiceSwitch: TextView
     private lateinit var keyBar: LinearLayout
     private lateinit var etApiKey: EditText
+    private lateinit var personaBar: LinearLayout
+    private lateinit var etPersona: EditText
     private lateinit var cameraCard: FrameLayout
     private lateinit var previewView: PreviewView
     private lateinit var btnSwitchCam: Button
@@ -1009,6 +1134,7 @@ class MainActivity : AppCompatActivity() {
     private var cameraOn = false
     private var useFrontCam = true
     private var cameraProvider: ProcessCameraProvider? = null
+    private val voices = listOf("Aoede", "Kore", "Zephyr")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -1017,8 +1143,11 @@ class MainActivity : AppCompatActivity() {
         mayaSpiral = findViewById(R.id.mayaSpiral)
         btnModeClassic = findViewById(R.id.btnModeClassic)
         btnModeGalaxy = findViewById(R.id.btnModeGalaxy)
+        btnVoiceSwitch = findViewById(R.id.btnVoiceSwitch)
         keyBar = findViewById(R.id.keyBar)
         etApiKey = findViewById(R.id.etApiKey)
+        personaBar = findViewById(R.id.personaBar)
+        etPersona = findViewById(R.id.etPersona)
         cameraCard = findViewById(R.id.cameraCard)
         previewView = findViewById(R.id.previewView)
         btnSwitchCam = findViewById(R.id.btnSwitchCam)
@@ -1026,6 +1155,19 @@ class MainActivity : AppCompatActivity() {
         tvStatus = findViewById(R.id.tvStatus)
         btnToggleMaya = findViewById(R.id.btnToggleMaya)
         btnCamera = findViewById(R.id.btnCamera)
+
+        val prefs = getSharedPreferences("maya", MODE_PRIVATE)
+        val savedVoice = prefs.getString("voice", "Aoede") ?: "Aoede"
+        btnVoiceSwitch.text = "🎙️ $savedVoice"
+        etPersona.setText(prefs.getString("persona", "") ?: "")
+
+        btnVoiceSwitch.setOnClickListener {
+            val cur = prefs.getString("voice", "Aoede") ?: "Aoede"
+            val next = voices[(voices.indexOf(cur) + 1) % voices.size]
+            prefs.edit().putString("voice", next).apply()
+            btnVoiceSwitch.text = "🎙️ $next"
+            Toast.makeText(this, "आवाज़ बदली गई: $next (अगली बार स्टार्ट पर लागू होगी)", Toast.LENGTH_SHORT).show()
+        }
 
         btnModeClassic.setOnClickListener {
             mayaSpiral.classicAvatarMode = true
@@ -1038,19 +1180,29 @@ class MainActivity : AppCompatActivity() {
             btnModeClassic.setTextColor(Color.parseColor("#64748B"))
         }
 
-        val prefs = getSharedPreferences("maya", MODE_PRIVATE)
         val savedKey = prefs.getString("key", "") ?: ""
         etApiKey.setText(savedKey)
         if (savedKey.isNotBlank()) keyBar.visibility = View.GONE
 
         findViewById<Button>(R.id.btnKeyToggle).setOnClickListener {
             keyBar.visibility = if (keyBar.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            personaBar.visibility = View.GONE
         }
         findViewById<Button>(R.id.btnSaveKey).setOnClickListener {
             val k = etApiKey.text.toString().trim()
             prefs.edit().putString("key", k).apply()
             if (k.isNotBlank()) keyBar.visibility = View.GONE
             Toast.makeText(this, "API Key सुरक्षित हो गई", Toast.LENGTH_SHORT).show()
+        }
+        findViewById<Button>(R.id.btnPersonaToggle).setOnClickListener {
+            personaBar.visibility = if (personaBar.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            keyBar.visibility = View.GONE
+        }
+        findViewById<Button>(R.id.btnSavePersona).setOnClickListener {
+            val p = etPersona.text.toString().trim()
+            prefs.edit().putString("persona", p).apply()
+            personaBar.visibility = View.GONE
+            Toast.makeText(this, "माया का नया अंदाज़ सेव हो गया", Toast.LENGTH_SHORT).show()
         }
         findViewById<Button>(R.id.btnAccessibility).setOnClickListener {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
