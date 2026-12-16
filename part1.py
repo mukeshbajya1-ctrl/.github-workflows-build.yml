@@ -36,8 +36,8 @@ android {
         applicationId = "com.maya.handsfree"
         minSdk = 24
         targetSdk = 34
-        versionCode = 8
-        versionName = "8.0-MayaBackground"
+        versionCode = 9
+        versionName = "9.0-MayaUltimate"
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
@@ -67,6 +67,7 @@ w("app/src/main/AndroidManifest.xml", """
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <queries>
         <package android:name="com.google.android.youtube" />
@@ -129,50 +130,70 @@ w("app/src/main/res/layout/activity_main.xml", """
             android:layout_height="32dp"
             android:text="● classic"
             android:textColor="#38BDF8"
-            android:textSize="12sp"
+            android:textSize="11sp"
             android:textStyle="bold"
             android:gravity="center"
-            android:paddingHorizontal="12dp"
+            android:paddingHorizontal="9dp"
             android:background="@drawable/card_bg"
-            android:layout_marginEnd="6dp" />
+            android:layout_marginEnd="4dp" />
         <TextView
             android:id="@+id/btnModeGalaxy"
             android:layout_width="wrap_content"
             android:layout_height="32dp"
             android:text="● galaxy"
             android:textColor="#64748B"
-            android:textSize="12sp"
+            android:textSize="11sp"
             android:gravity="center"
-            android:paddingHorizontal="12dp"
+            android:paddingHorizontal="9dp"
+            android:background="@drawable/card_bg"
+            android:layout_marginEnd="4dp" />
+        <TextView
+            android:id="@+id/btnVoiceSwitch"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:text="🎙️ Aoede"
+            android:textColor="#38BDF8"
+            android:textSize="11sp"
+            android:gravity="center"
+            android:paddingHorizontal="9dp"
             android:background="@drawable/card_bg" />
         <View
             android:layout_width="0dp"
             android:layout_height="1dp"
             android:layout_weight="1" />
         <Button
+            android:id="@+id/btnPersonaToggle"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:text="💬"
+            android:textSize="12sp"
+            android:padding="0dp"
+            android:backgroundTint="#1E293B"
+            android:layout_marginEnd="4dp" />
+        <Button
             android:id="@+id/btnCamera"
-            android:layout_width="38dp"
+            android:layout_width="34dp"
             android:layout_height="34dp"
             android:text="📷"
-            android:textSize="13sp"
+            android:textSize="12sp"
             android:padding="0dp"
             android:backgroundTint="#1E293B"
-            android:layout_marginEnd="5dp" />
+            android:layout_marginEnd="4dp" />
         <Button
             android:id="@+id/btnKeyToggle"
-            android:layout_width="38dp"
+            android:layout_width="34dp"
             android:layout_height="34dp"
             android:text="🔑"
-            android:textSize="13sp"
+            android:textSize="12sp"
             android:padding="0dp"
             android:backgroundTint="#1E293B"
-            android:layout_marginEnd="5dp" />
+            android:layout_marginEnd="4dp" />
         <Button
             android:id="@+id/btnAccessibility"
-            android:layout_width="38dp"
+            android:layout_width="34dp"
             android:layout_height="34dp"
             android:text="⚙️"
-            android:textSize="13sp"
+            android:textSize="12sp"
             android:padding="0dp"
             android:backgroundTint="#1E293B" />
     </LinearLayout>
@@ -202,6 +223,35 @@ w("app/src/main/res/layout/activity_main.xml", """
             android:layout_width="wrap_content"
             android:layout_height="38dp"
             android:text="SAVE"
+            android:textColor="#FFFFFF"
+            android:backgroundTint="#0284C7" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/personaBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:background="@drawable/card_bg"
+        android:padding="6dp"
+        android:visibility="gone"
+        android:layout_marginBottom="8dp">
+        <EditText
+            android:id="@+id/etPersona"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:hint="माया के बोलने का अंदाज़ या शब्द लिखें..."
+            android:textColor="#FFFFFF"
+            android:textColorHint="#64748B"
+            android:textSize="12sp"
+            android:background="@android:color/transparent"
+            android:paddingHorizontal="10dp" />
+        <Button
+            android:id="@+id/btnSavePersona"
+            android:layout_width="wrap_content"
+            android:layout_height="38dp"
+            android:text="SET"
             android:textColor="#FFFFFF"
             android:backgroundTint="#0284C7" />
     </LinearLayout>
