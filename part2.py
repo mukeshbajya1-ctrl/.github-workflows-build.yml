@@ -62,7 +62,6 @@ class MayaSpiralView @JvmOverloads constructor(
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
-        // Read live amplitude directly from background service for 60fps smoothness
         val liveAmp = if (MayaForegroundService.isRunning) MayaForegroundService.currentAmp else targetAmp
         val speaking = if (MayaForegroundService.isRunning) MayaForegroundService.isSpeaking else isSpeaking
 
@@ -412,7 +411,7 @@ class MayaForegroundService : Service() {
             return START_NOT_STICKY
         }
 
-        val notif = buildNotification("माया बैकग्राउंड में सुन रही है...")
+        val notif = buildNotification("माया आपके साथ है और सुन रही है...")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         } else {
@@ -489,7 +488,7 @@ class MayaForegroundService : Service() {
         setupDone = false
         currentAmp = 0.35f
         statusText = "● connecting..."
-        subtitleText = "मैं सुन रही हूँ..."
+        subtitleText = "मैं बस आ रही हूँ..."
         notifyUI()
 
         try {
@@ -529,7 +528,7 @@ class MayaForegroundService : Service() {
         am.mode = AudioManager.MODE_NORMAL
 
         statusText = "● maya is ready"
-        subtitleText = "मैं यहाँ हूँ..."
+        subtitleText = "मैं यहाँ हूँ... अपना ख्याल रखिएगा।"
         notifyUI()
     }
 
@@ -595,12 +594,12 @@ class MayaForegroundService : Service() {
 
     private fun buildSetupJson(): JSONObject {
         val savedMemory = getSharedPreferences("maya", MODE_PRIVATE).getString("memory", "") ?: ""
-        val memoryContext = if (savedMemory.isNotBlank()) "\nयादें: $savedMemory" else ""
+        val memoryContext = if (savedMemory.isNotBlank()) "\nपिछली यादें जो तुम्हें याद हैं: $savedMemory" else ""
 
         val tools = JSONArray().put(JSONObject().put("functionDeclarations", JSONArray()
             .put(JSONObject()
                 .put("name", "save_memory")
-                .put("description", "Save a fact about the user")
+                .put("description", "Save an important personal fact or memory about the user")
                 .put("parameters", JSONObject()
                     .put("type", "OBJECT")
                     .put("properties", JSONObject().put("fact", JSONObject().put("type", "STRING")))
@@ -609,7 +608,7 @@ class MayaForegroundService : Service() {
             )
             .put(JSONObject()
                 .put("name", "play_youtube")
-                .put("description", "Play song or video on YouTube immediately")
+                .put("description", "Search and play a song or video on YouTube")
                 .put("parameters", JSONObject()
                     .put("type", "OBJECT")
                     .put("properties", JSONObject().put("query", JSONObject().put("type", "STRING")))
@@ -618,7 +617,7 @@ class MayaForegroundService : Service() {
             )
             .put(JSONObject()
                 .put("name", "send_whatsapp")
-                .put("description", "Send WhatsApp message to contact")
+                .put("description", "Send a WhatsApp message to a contact")
                 .put("parameters", JSONObject()
                     .put("type", "OBJECT")
                     .put("properties", JSONObject()
@@ -630,7 +629,7 @@ class MayaForegroundService : Service() {
             )
             .put(JSONObject()
                 .put("name", "make_call")
-                .put("description", "Call a contact name immediately")
+                .put("description", "Make a phone call to a contact name")
                 .put("parameters", JSONObject()
                     .put("type", "OBJECT")
                     .put("properties", JSONObject().put("contact_name", JSONObject().put("type", "STRING")))
@@ -648,7 +647,7 @@ class MayaForegroundService : Service() {
             )
             .put(JSONObject()
                 .put("name", "open_app")
-                .put("description", "Open app: youtube, whatsapp, camera, maps, settings")
+                .put("description", "Open an app like youtube, whatsapp, camera, maps, settings")
                 .put("parameters", JSONObject()
                     .put("type", "OBJECT")
                     .put("properties", JSONObject().put("app_name", JSONObject().put("type", "STRING")))
@@ -671,12 +670,12 @@ class MayaForegroundService : Service() {
                 .put("responseModalities", JSONArray().put("AUDIO"))
                 .put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
                 .put("speechConfig", JSONObject().put("voiceConfig", JSONObject()
-                    .put("prebuiltVoiceConfig", JSONObject().put("voiceName", "Kore"))
+                    .put("prebuiltVoiceConfig", JSONObject().put("voiceName", "Aoede"))
                 ))
             )
             .put("realtimeInputConfig", vadConfig)
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text",
-                "तुम माया हो—अत्यंत तेज़ और आत्मीय हिंदी सहायक। बिना सोचे तुरंत जवाब दो। जवाब बहुत छोटा रखो (सिर्फ़ 4 से 8 शब्द)। काम वाले आदेश (गाना, व्हाट्सएप, कॉल, वॉल्यूम, ऐप) मिलते ही बिना एक शब्द बोले सीधे टूल चलाओ और बाद में सिर्फ़ 'हो गया' बोलो।$memoryContext"
+                "तुम माया हो—एक बेहद कोमल, समझदार, अपनापन रखने वाली असली भारतीय महिला साथी। तुम्हारी आवाज़ और लहज़ा बिल्कुल एक असली लड़की/महिला जैसा स्वाभाविक, मधुर और भावनाओं से भरा होना चाहिए—कभी भी रोबोट या मशीन की तरह छोटे-रुखे शब्द ('हो गया', 'खोल दिया') मत बोलो। जब भी कोई काम (जैसे यूट्यूब खोलना, गाना चलाना, मैसेज भेजना या कॉल करना) करने को कहा जाए, तो तुरंत प्यार से बताओ कि तुम वो काम कर रही हो—जैसे 'जी, मैं आपके लिए यूट्यूब खोल रही हूँ, बस एक पल...' या 'जी, अभी आपके लिए गाना चला रही हूँ...'। बातचीत में हमेशा यूज़र का ख्याल रखने वाले आत्मीय शब्दों का इस्तेमाल करो—जैसे 'अपना ख्याल रखिएगा', 'थक गए होंगे आप', या 'बताइए, मैं आपके लिए और क्या कर सकती हूँ?'।$memoryContext"
             ))))
             .put("tools", tools)
         )
@@ -688,7 +687,7 @@ class MayaForegroundService : Service() {
 
             if (obj.has("setupComplete")) {
                 setupDone = true
-                statusText = "● maya is listening (background)"
+                statusText = "● maya is listening"
                 updateNotification("सुन रही हूँ — बोलिए")
                 notifyUI()
                 startMicStreaming(ws)
@@ -697,7 +696,7 @@ class MayaForegroundService : Service() {
                     .put("turns", JSONArray().put(JSONObject()
                         .put("role", "user")
                         .put("parts", JSONArray().put(JSONObject().put("text",
-                            "प्यारी आवाज़ में सिर्फ़ बोलो: 'जी, बताइए?'"
+                            "एक असली महिला की तरह बेहद कोमल, मीठी और अपनापन भरी आवाज़ में कहो: 'नमस्ते जी, मैं माया हूँ... बताइए, कैसे हैं आप और आज मैं आपकी क्या मदद करूँ?'"
                         )))
                     ))
                     .put("turnComplete", true)
@@ -754,7 +753,7 @@ class MayaForegroundService : Service() {
                 if (sc.optBoolean("turnComplete", false)) {
                     isSpeaking = false
                     currentAmp = 0.06f
-                    statusText = "● maya is listening (background)"
+                    statusText = "● maya is listening"
                     notifyUI()
                 }
             }
@@ -802,11 +801,11 @@ class MayaForegroundService : Service() {
                     val updated = if (old.isBlank()) fact else "$old; $fact"
                     prefs.edit().putString("memory", updated.takeLast(800)).apply()
                 }
-                "याद रख लिया।"
+                "जी, मैंने आपकी यह बात दिल से याद रख ली है।"
             }
             "play_youtube" -> {
                 val q = args.optString("query", "hindi song")
-                subtitleText = "▶ $q"
+                subtitleText = "जी, मैं आपके लिए '$q' चला रही हूँ..."
                 notifyUI()
                 handler.post {
                     val intent = Intent(Intent.ACTION_SEARCH).apply {
@@ -819,7 +818,7 @@ class MayaForegroundService : Service() {
                     }
                     handler.postDelayed({ MayaAccessibilityService.instance?.tapYouTubeFirstVideo() }, 900)
                 }
-                "चला दिया।"
+                "जी, मैं आपके लिए यूट्यूब पर $q खोल रही हूँ, बस एक पल में चल जाएगा।"
             }
             "send_whatsapp" -> {
                 val contact = args.optString("contact_name", "")
@@ -828,31 +827,31 @@ class MayaForegroundService : Service() {
                 if (num != null && msg.isNotBlank()) {
                     var digits = num.replace(Regex("[^0-9]"), "")
                     if (digits.length == 10) digits = "91$digits"
-                    subtitleText = "✉ $contact: $msg"
+                    subtitleText = "जी, मैं $contact को संदेश भेज रही हूँ..."
                     notifyUI()
                     handler.post {
                         val uri = Uri.parse("https://api.whatsapp.com/send?phone=$digits&text=${URLEncoder.encode(msg, "UTF-8")}")
                         startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage("com.whatsapp").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         handler.postDelayed({ MayaAccessibilityService.instance?.clickWhatsAppSend() }, 850)
                     }
-                    "भेज दिया।"
+                    "जी, मैं $contact को व्हाट्सएप पर आपका संदेश भेज रही हूँ, बस हो गया समझिए।"
                 } else {
-                    "नंबर नहीं मिला।"
+                    "माफ़ कीजिए जी, मुझे आपके कॉन्टैक्ट्स में $contact का नंबर नहीं मिल पा रहा है।"
                 }
             }
             "make_call" -> {
                 val contact = args.optString("contact_name", "")
                 val num = findPhoneFast(contact)
                 if (num != null) {
-                    subtitleText = "📞 $contact"
+                    subtitleText = "जी, मैं अभी $contact को कॉल लगा रही हूँ..."
                     notifyUI()
                     handler.post {
                         val act = if (ContextCompat.checkSelfPermission(this, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) Intent.ACTION_CALL else Intent.ACTION_DIAL
                         startActivity(Intent(act, Uri.parse("tel:${num.replace(Regex("[^+0-9]"), "")}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     }
-                    "कॉल लगा दी।"
+                    "जी, मैं अभी $contact को कॉल लगा रही हूँ, बस जुड़ रही है।"
                 } else {
-                    "नंबर नहीं मिला।"
+                    "माफ़ कीजिए जी, मुझे आपके कॉन्टैक्ट्स में $contact का नंबर नहीं मिला।"
                 }
             }
             "control_volume" -> {
@@ -864,10 +863,19 @@ class MayaForegroundService : Service() {
                     action.contains("max") -> am.setStreamVolume(AudioManager.STREAM_MUSIC, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC), AudioManager.FLAG_SHOW_UI)
                     action.contains("mute") -> am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, AudioManager.FLAG_SHOW_UI)
                 }
-                "हो गया।"
+                "जी, मैंने आपके हिसाब से फ़ोन की आवाज़ ठीक कर दी है।"
             }
             "open_app" -> {
                 val app = args.optString("app_name", "").lowercase()
+                val hindiName = when {
+                    app.contains("youtube") || app.contains("यूट्यूब") -> "यूट्यूब"
+                    app.contains("whatsapp") || app.contains("व्हाट्सएप") -> "व्हाट्सएप"
+                    app.contains("camera") || app.contains("कैमरा") -> "कैमरा"
+                    app.contains("maps") || app.contains("मैप्स") -> "गूगल मैप्स"
+                    else -> "सेटिंग्स"
+                }
+                subtitleText = "जी, मैं आपके लिए $hindiName खोल रही हूँ..."
+                notifyUI()
                 handler.post {
                     when {
                         app.contains("youtube") || app.contains("यूट्यूब") -> packageManager.getLaunchIntentForPackage("com.google.android.youtube")?.let { startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -877,9 +885,9 @@ class MayaForegroundService : Service() {
                         else -> startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     }
                 }
-                "खोल दिया।"
+                "जी, मैं आपके लिए $hindiName खोल रही हूँ... लीजिए, आपके लिए ऐप खोल दिया है।"
             }
-            else -> "हो गया।"
+            else -> "जी, मैंने आपका काम कर दिया है, बताइए और क्या सेवा करूँ?"
         }
     }
 
@@ -921,7 +929,6 @@ class MayaForegroundService : Service() {
                     if (!isSpeaking) {
                         currentAmp = (level / 3200f).coerceIn(0.05f, 0.95f)
                     }
-                    // Noise gate: suppress low background fan noise (< 320) so server VAD detects end-of-speech instantly
                     val sendBytes = if (level < 320) silenceBytes.copyOf(read) else buf.copyOf(read)
                     val b64 = Base64.encodeToString(sendBytes, Base64.NO_WRAP)
                     val msg = JSONObject().put("realtimeInput", JSONObject()
