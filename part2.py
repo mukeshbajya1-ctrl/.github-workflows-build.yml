@@ -393,6 +393,7 @@ class MayaForegroundService : Service() {
     private var setupDone = false
     private var userStopped = false
     private var lastActivityTime = 0L
+    private var usingHeadset = false
     private val phoneCache = HashMap<String, String>()
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -471,6 +472,26 @@ class MayaForegroundService : Service() {
         handler.post { onStateChanged?.invoke() }
     }
 
+    private fun isHeadsetOrBluetoothConnected(am: AudioManager): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val devices = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            for (d in devices) {
+                val t = d.type
+                if (t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    t == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                    t == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                    t == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                    t == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                    t == AudioDeviceInfo.TYPE_BLE_HEADSET
+                ) {
+                    return true
+                }
+            }
+        }
+        @Suppress("DEPRECATION")
+        return am.isBluetoothA2dpOn || am.isBluetoothScoOn || am.isWiredHeadsetOn
+    }
+
     private fun preloadContacts() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return
         CoroutineScope(Dispatchers.IO).launch {
@@ -507,11 +528,18 @@ class MayaForegroundService : Service() {
         } catch (_: Exception) {}
 
         val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        am.mode = AudioManager.MODE_IN_COMMUNICATION
-        am.isSpeakerphoneOn = true
+        usingHeadset = isHeadsetOrBluetoothConnected(am)
+
+        if (usingHeadset) {
+            am.mode = AudioManager.MODE_NORMAL
+            am.isSpeakerphoneOn = false
+        } else {
+            am.mode = AudioManager.MODE_IN_COMMUNICATION
+            am.isSpeakerphoneOn = true
+        }
 
         preloadContacts()
-        setupAudioPlayer()
+        setupAudioPlayer(usingHeadset)
         connectGeminiLive(apiKey, isReconnect = false)
     }
 
@@ -541,13 +569,14 @@ class MayaForegroundService : Service() {
         notifyUI()
     }
 
-    private fun setupAudioPlayer() {
+    private fun setupAudioPlayer(headset: Boolean) {
         val outRate = 24000
         val minBuf = AudioTrack.getMinBufferSize(outRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val usage = if (headset) AudioAttributes.USAGE_MEDIA else AudioAttributes.USAGE_VOICE_COMMUNICATION
         val builder = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setUsage(usage)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
             )
@@ -751,7 +780,7 @@ class MayaForegroundService : Service() {
             if (obj.has("setupComplete")) {
                 setupDone = true
                 lastActivityTime = System.currentTimeMillis()
-                statusText = "● maya is listening"
+                statusText = if (usingHeadset) "● earbuds connected" else "● maya is listening"
                 updateNotification("सुन रही हूँ — बातें कीजिए")
                 notifyUI()
                 startMicStreaming(ws)
@@ -775,14 +804,7 @@ class MayaForegroundService : Service() {
                 lastActivityTime = System.currentTimeMillis()
                 val sc = obj.getJSONObject("serverContent")
                 if (sc.optBoolean("interrupted", false)) {
-                    isSpeaking = false
-                    currentAmp = 0.08f
-                    try {
-                        audioTrack?.pause()
-                        audioTrack?.flush()
-                        audioTrack?.play()
-                    } catch (_: Exception) {}
-                    notifyUI()
+                    stopPlaybackImmediately()
                 }
                 if (sc.has("modelTurn")) {
                     val parts = sc.getJSONObject("modelTurn").optJSONArray("parts")
@@ -848,13 +870,28 @@ class MayaForegroundService : Service() {
         } catch (_: Exception) {}
     }
 
+    private fun stopPlaybackImmediately() {
+        isSpeaking = false
+        currentAmp = 0.08f
+        try {
+            audioTrack?.pause()
+            audioTrack?.flush()
+            audioTrack?.play()
+        } catch (_: Exception) {}
+        statusText = "● maya is listening"
+        notifyUI()
+    }
+
     private fun pushCameraFrame(b64: String) {
         if (!isRunning || !setupDone) return
+        if ((webSocket?.queueSize() ?: 0L) > 16384L) return
         lastActivityTime = System.currentTimeMillis()
         wsSendAudioOrFrame("image/jpeg", b64)
     }
 
     private fun wsSendAudioOrFrame(mime: String, b64: String) {
+        // Prevent 10-15 second network backlog by dropping stale frames if socket queue exceeds 16KB
+        if ((webSocket?.queueSize() ?: 0L) > 16384L) return
         webSocket?.send("{\"realtimeInput\":{\"mediaChunks\":[{\"mimeType\":\"$mime\",\"data\":\"$b64\"}]}}")
     }
 
@@ -1015,12 +1052,13 @@ class MayaForegroundService : Service() {
             val inRate = 16000
             val minBuf = AudioRecord.getMinBufferSize(inRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             try {
-                audioRecord = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, inRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf)
+                val source = if (usingHeadset) MediaRecorder.AudioSource.VOICE_RECOGNITION else MediaRecorder.AudioSource.VOICE_COMMUNICATION
+                audioRecord = AudioRecord(source, inRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf)
                 if (audioRecord?.state != AudioRecord.STATE_INITIALIZED) {
                     audioRecord = AudioRecord(MediaRecorder.AudioSource.MIC, inRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf)
                 }
                 val sessionId = audioRecord?.audioSessionId ?: 0
-                if (sessionId != 0) {
+                if (sessionId != 0 && !usingHeadset) {
                     if (AcousticEchoCanceler.isAvailable()) {
                         aec = AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
                     }
@@ -1033,11 +1071,11 @@ class MayaForegroundService : Service() {
                 return@launch
             }
 
-            val buf = ByteArray(640) // 20ms frame
-            val silenceBytes = ByteArray(640)
-            var noiseFloor = 900
-            var calibFrames = 0
-            var calibSum = 0L
+            // 40ms frame (1280 bytes = 25 packets/sec) keeps mobile 4G/5G socket queue empty with zero lag
+            val buf = ByteArray(1280)
+            val silenceBytes = ByteArray(1280)
+            val threshold = if (usingHeadset) 400 else 650
+            var loudFrames = 0
 
             while (isActive && isRunning && setupDone) {
                 if (System.currentTimeMillis() - lastActivityTime > 30 * 60 * 1000L) {
@@ -1057,25 +1095,21 @@ class MayaForegroundService : Service() {
                     }
                     val level = sum / (read / 2)
 
-                    // Auto-calibrate room background noise in first 25 frames (0.5 sec)
-                    if (calibFrames < 25) {
-                        calibSum += level
-                        calibFrames++
-                        if (calibFrames == 25) {
-                            val avgAmbient = (calibSum / 25).toInt()
-                            noiseFloor = (avgAmbient + 350).coerceIn(750, 2200)
-                        }
-                    }
-
-                    val activeThreshold = if (isSpeaking) (noiseFloor * 1.6).toInt() else noiseFloor
-
-                    if (level >= activeThreshold) {
+                    if (level >= threshold) {
                         lastActivityTime = System.currentTimeMillis()
+                        loudFrames++
+                        // Instant barge-in: if user speaks for ~120ms (3 frames) while Maya is talking, cut Maya's voice immediately
+                        if (isSpeaking && loudFrames >= 3) {
+                            stopPlaybackImmediately()
+                        }
+                    } else {
+                        loudFrames = 0
                     }
+
                     if (!isSpeaking) {
                         currentAmp = (level / 3200f).coerceIn(0.05f, 0.95f)
                     }
-                    val sendBytes = if (level < activeThreshold) silenceBytes else buf
+                    val sendBytes = if (level < threshold) silenceBytes else buf
                     val b64 = Base64.encodeToString(sendBytes, 0, read, Base64.NO_WRAP)
                     wsSendAudioOrFrame("audio/pcm;rate=16000", b64)
                 }
