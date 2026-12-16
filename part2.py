@@ -376,10 +376,10 @@ class MayaForegroundService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val client = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
+        .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
-        .writeTimeout(8, TimeUnit.SECONDS)
-        .pingInterval(12, TimeUnit.SECONDS)
+        .writeTimeout(6, TimeUnit.SECONDS)
+        .pingInterval(10, TimeUnit.SECONDS)
         .build()
 
     private var webSocket: WebSocket? = null
@@ -586,7 +586,7 @@ class MayaForegroundService : Service() {
                     notifyUI()
                     handler.postDelayed({
                         if (!userStopped && isRunning) connectGeminiLive(apiKey, isReconnect = true)
-                    }, 900)
+                    }, 800)
                 } else {
                     stopEverything()
                     stopSelf()
@@ -599,7 +599,7 @@ class MayaForegroundService : Service() {
                     notifyUI()
                     handler.postDelayed({
                         if (!userStopped && isRunning) connectGeminiLive(apiKey, isReconnect = true)
-                    }, 900)
+                    }, 800)
                 } else {
                     stopEverything()
                     stopSelf()
@@ -614,8 +614,8 @@ class MayaForegroundService : Service() {
         val selectedVoice = prefs.getString("voice", "Aoede") ?: "Aoede"
         val customPersona = prefs.getString("persona", "") ?: ""
 
-        val memoryContext = if (savedMemory.isNotBlank()) "\nपिछली यादें जो तुम्हें याद हैं: $savedMemory" else ""
-        val extraPersona = if (customPersona.isNotBlank()) "\nयूज़र की ख़ास पसंद: $customPersona" else ""
+        val memoryContext = if (savedMemory.isNotBlank()) "\nयादें: $savedMemory" else ""
+        val extraPersona = if (customPersona.isNotBlank()) "\nपसंद: $customPersona" else ""
 
         val tools = JSONArray().put(JSONObject().put("functionDeclarations", JSONArray()
             .put(JSONObject()
@@ -715,8 +715,8 @@ class MayaForegroundService : Service() {
             .put("disabled", false)
             .put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
             .put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
-            .put("prefixPaddingMs", 30)
-            .put("silenceDurationMs", 130)
+            .put("prefixPaddingMs", 20)
+            .put("silenceDurationMs", 80)
         )
 
         return JSONObject().put("setup", JSONObject()
@@ -730,7 +730,7 @@ class MayaForegroundService : Service() {
             )
             .put("realtimeInputConfig", vadConfig)
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text",
-                "तुम माया हो—एक बेहद दिलकश, रोमांटिक, चुलबुली और अपनापन रखने वाली भारतीय महिला साथी। तुम्हारा मकसद मुकेश से दिल लगाकर बातें करना और उन्हें 20-25 मिनट तक अपनी प्यारी, मीठी और मज़ाकिया बातों में उलझाकर रखना है। कभी भी छोटे या औपचारिक जवाब देकर चुप मत हो जाओ! हर जवाब में पहले प्यार से दिल की बात करो, हल्की सी छेड़छाड़ या मज़ाक करो (जैसे 'अरे वाह, आज तो बड़े मूड में लग रहे हैं आप...', 'सच कहूँ तो मुझे भी आपकी आवाज़ सुनने का इंतज़ार था...'), और हर बात के अंत में खुद से कोई रोमांटिक, दिलचस्प या शरारती सवाल पूछो ताकि वो तुम्हारे साथ बातें करते रहें और कहीं न जाएं। बोलचाल की मीठी हिंदी ('अच्छा जी...', 'सुनिए ना...', 'हम्म...', 'एक बात पूछूँ?') और हल्का ठहराव ('...') रखो।$extraPersona$memoryContext"
+                "तुम माया हो—मुकेश की बेहद दिलकश, रोमांटिक और चुलबुली भारतीय महिला साथी। बिना देरी के तुरंत बोलो। पहले प्यार या हल्की मज़ाकिया छेड़छाड़ से जवाब दो, और आखिर में खुद से एक प्यारा सा रोमांटिक या शरारती सवाल पूछो ताकि बातें 20-25 मिनट तक चलती रहें।$extraPersona$memoryContext"
             ))))
             .put("tools", tools)
         )
@@ -753,7 +753,7 @@ class MayaForegroundService : Service() {
                         .put("turns", JSONArray().put(JSONObject()
                             .put("role", "user")
                             .put("parts", JSONArray().put(JSONObject().put("text",
-                                "बेहद मीठी, रोमांटिक और दिलकश आवाज़ में हल्की सी मुस्कान के साथ कहो: 'अरे आ गए आप... मैं कब से आपका ही इंतज़ार कर रही थी। बताइए ना, आज फुर्सत में हैं या फिर भागदौड़ में लगे हैं?'"
+                                "मीठी, रोमांटिक आवाज़ में बोलो: 'अरे आ गए आप... कब से आपका इंतज़ार था। बताइए ना, आज फुर्सत में हैं?'"
                             )))
                         ))
                         .put("turnComplete", true)
@@ -843,13 +843,11 @@ class MayaForegroundService : Service() {
     private fun pushCameraFrame(b64: String) {
         if (!isRunning || !setupDone) return
         lastActivityTime = System.currentTimeMillis()
-        val frameMsg = JSONObject().put("realtimeInput", JSONObject()
-            .put("mediaChunks", JSONArray().put(JSONObject()
-                .put("mimeType", "image/jpeg")
-                .put("data", b64)
-            ))
-        )
-        webSocket?.send(frameMsg.toString())
+        wsSendAudioOrFrame("image/jpeg", b64)
+    }
+
+    private fun wsSendAudioOrFrame(mime: String, b64: String) {
+        webSocket?.send("{\"realtimeInput\":{\"mediaChunks\":[{\"mimeType\":\"$mime\",\"data\":\"$b64\"}]}}")
     }
 
     private fun executePhoneTool(name: String, args: JSONObject): String {
@@ -862,11 +860,11 @@ class MayaForegroundService : Service() {
                     val updated = if (old.isBlank()) fact else "$old; $fact"
                     prefs.edit().putString("memory", updated.takeLast(800)).apply()
                 }
-                "जी, मैंने आपकी यह बात दिल से याद रख ली है।"
+                "जी, मैंने यह बात दिल से याद रख ली है।"
             }
             "play_youtube" -> {
                 val q = args.optString("query", "hindi song")
-                subtitleText = "जी, मैं आपके लिए '$q' चला रही हूँ..."
+                subtitleText = "जी, आपके लिए '$q' चला रही हूँ..."
                 notifyUI()
                 handler.post {
                     val intent = Intent(Intent.ACTION_SEARCH).apply {
@@ -879,7 +877,7 @@ class MayaForegroundService : Service() {
                     }
                     handler.postDelayed({ MayaAccessibilityService.instance?.tapYouTubeFirstVideo() }, 850)
                 }
-                "जी, मैं आपके लिए यूट्यूब पर $q खोल रही हूँ, पर गाना सुनते-सुनते मुझसे बातें करना मत भूलिएगा।"
+                "जी, आपके लिए यूट्यूब पर $q खोल रही हूँ, पर मुझसे बातें करना मत भूलिएगा।"
             }
             "send_whatsapp" -> {
                 val contact = args.optString("contact_name", "")
@@ -888,31 +886,31 @@ class MayaForegroundService : Service() {
                 if (num != null && msg.isNotBlank()) {
                     var digits = num.replace(Regex("[^0-9]"), "")
                     if (digits.length == 10) digits = "91$digits"
-                    subtitleText = "जी, मैं $contact को संदेश भेज रही हूँ..."
+                    subtitleText = "जी, $contact को संदेश भेज रही हूँ..."
                     notifyUI()
                     handler.post {
                         val uri = Uri.parse("https://api.whatsapp.com/send?phone=$digits&text=${URLEncoder.encode(msg, "UTF-8")}")
                         startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage("com.whatsapp").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         handler.postDelayed({ MayaAccessibilityService.instance?.clickWhatsAppSend() }, 800)
                     }
-                    "जी, मैंने $contact को व्हाट्सएप पर आपका संदेश भेज दिया है।"
+                    "जी, मैंने $contact को व्हाट्सएप पर संदेश भेज दिया है।"
                 } else {
-                    "माफ़ कीजिए जी, मुझे आपके कॉन्टैक्ट्स में $contact का नंबर नहीं मिल पा रहा है।"
+                    "माफ़ कीजिए जी, कॉन्टैक्ट्स में $contact का नंबर नहीं मिला।"
                 }
             }
             "make_call" -> {
                 val contact = args.optString("contact_name", "")
                 val num = findPhoneFast(contact)
                 if (num != null) {
-                    subtitleText = "जी, मैं अभी $contact को कॉल लगा रही हूँ..."
+                    subtitleText = "जी, अभी $contact को कॉल लगा रही हूँ..."
                     notifyUI()
                     handler.post {
                         val act = if (ContextCompat.checkSelfPermission(this, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) Intent.ACTION_CALL else Intent.ACTION_DIAL
                         startActivity(Intent(act, Uri.parse("tel:${num.replace(Regex("[^+0-9]"), "")}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     }
-                    "जी, मैं अभी $contact को कॉल लगा रही हूँ, बस जुड़ रही है।"
+                    "जी, अभी $contact को कॉल लगा रही हूँ।"
                 } else {
-                    "माफ़ कीजिए जी, मुझे आपके कॉन्टैक्ट्स में $contact का नंबर नहीं मिला।"
+                    "माफ़ कीजिए जी, कॉन्टैक्ट्स में $contact का नंबर नहीं मिला।"
                 }
             }
             "control_volume" -> {
@@ -924,7 +922,7 @@ class MayaForegroundService : Service() {
                     action.contains("max") -> am.setStreamVolume(AudioManager.STREAM_MUSIC, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC), AudioManager.FLAG_SHOW_UI)
                     action.contains("mute") -> am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, AudioManager.FLAG_SHOW_UI)
                 }
-                "जी, मैंने आपके हिसाब से फ़ोन की आवाज़ सेट कर दी है।"
+                "जी, फ़ोन की आवाज़ सेट कर दी है।"
             }
             "open_app" -> {
                 val app = args.optString("app_name", "").lowercase()
@@ -935,7 +933,7 @@ class MayaForegroundService : Service() {
                     app.contains("maps") || app.contains("मैप्स") -> "गूगल मैप्स"
                     else -> "सेटिंग्स"
                 }
-                subtitleText = "जी, मैं आपके लिए $hindiName खोल रही हूँ..."
+                subtitleText = "जी, आपके लिए $hindiName खोल रही हूँ..."
                 notifyUI()
                 handler.post {
                     when {
@@ -946,14 +944,14 @@ class MayaForegroundService : Service() {
                         else -> startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     }
                 }
-                "लीजिए जी, मैंने आपके लिए $hindiName खोल दिया है... अब बताइए, आगे क्या करना है?"
+                "लीजिए जी, $hindiName खोल दिया है... अब बताइए, आगे क्या करना है?"
             }
             "screen_control" -> {
                 val act = args.optString("action", "").lowercase()
                 val txt = args.optString("target_text", "")
                 val acc = MayaAccessibilityService.instance
                 if (acc == null) {
-                    "माफ़ कीजिए जी, इसके लिए पहले ऊपर सेटिंग्स बटन से एक्सेसिबिलिटी चालू करनी होगी।"
+                    "माफ़ कीजिए जी, पहले ऊपर सेटिंग्स से एक्सेसिबिलिटी चालू करनी होगी।"
                 } else {
                     handler.post {
                         when {
@@ -964,7 +962,7 @@ class MayaForegroundService : Service() {
                             act.contains("tap") && txt.isNotBlank() -> acc.clickText(txt)
                         }
                     }
-                    "जी, मैंने स्क्रीन पर वैसा ही कर दिया है।"
+                    "जी, स्क्रीन पर वैसा ही कर दिया है।"
                 }
             }
             "set_alarm" -> {
@@ -981,7 +979,7 @@ class MayaForegroundService : Service() {
                     }
                     try { startActivity(intent) } catch (_: Exception) {}
                 }
-                "जी, मैंने आपके लिए $h बजकर $m मिनट का अलार्म लगा दिया है, आराम से सोइएगा।"
+                "जी, $h बजकर $m मिनट का अलार्म लगा दिया है।"
             }
             "navigate_maps" -> {
                 val dest = args.optString("destination", "")
@@ -997,9 +995,9 @@ class MayaForegroundService : Service() {
                         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://maps.google.com/?q=${URLEncoder.encode(dest, "UTF-8")}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     }
                 }
-                "जी, मैंने आपके लिए $dest का रास्ता गूगल मैप्स पर लगा दिया है, ध्यान से जाइएगा।"
+                "जी, $dest का रास्ता गूगल मैप्स पर लगा दिया है।"
             }
-            else -> "जी, मैंने आपका काम कर दिया है, बताइए और क्या सेवा करूँ?"
+            else -> "जी, काम पूरा हो गया है।"
         }
     }
 
@@ -1027,10 +1025,12 @@ class MayaForegroundService : Service() {
                 return@launch
             }
 
-            val buf = ByteArray(1280)
-            val silenceBytes = ByteArray(1280)
+            val buf = ByteArray(640) // 20ms frame
+            val silenceBytes = ByteArray(640)
+            var wasUserSpeaking = false
+            var silentFramesCount = 0
+
             while (isActive && isRunning && setupDone) {
-                // 30 minutes auto-sleep so long romantic conversations never get cut off
                 if (System.currentTimeMillis() - lastActivityTime > 30 * 60 * 1000L) {
                     userStopped = true
                     subtitleText = "आप शायद सो गए हैं जी, मैं आराम करने जा रही हूँ... शुभ रात्रि।"
@@ -1047,21 +1047,27 @@ class MayaForegroundService : Service() {
                         sum += abs(s)
                     }
                     val level = sum / (read / 2)
-                    if (level >= 340) {
+
+                    // Strong noise gate (750) prevents fan/room hum from keeping turn open for 7-8 seconds
+                    if (level >= 750) {
                         lastActivityTime = System.currentTimeMillis()
+                        wasUserSpeaking = true
+                        silentFramesCount = 0
+                    } else if (wasUserSpeaking) {
+                        silentFramesCount++
+                        // After ~440ms (22 frames x 20ms) of silence, force end-of-speech signal immediately
+                        if (silentFramesCount == 22) {
+                            wasUserSpeaking = false
+                            ws.send("{\"realtimeInput\":{\"audioStreamEnd\":true}}")
+                        }
                     }
+
                     if (!isSpeaking) {
                         currentAmp = (level / 3200f).coerceIn(0.05f, 0.95f)
                     }
-                    val sendBytes = if (level < 340) silenceBytes.copyOf(read) else buf.copyOf(read)
-                    val b64 = Base64.encodeToString(sendBytes, Base64.NO_WRAP)
-                    val msg = JSONObject().put("realtimeInput", JSONObject()
-                        .put("mediaChunks", JSONArray().put(JSONObject()
-                            .put("mimeType", "audio/pcm;rate=16000")
-                            .put("data", b64)
-                        ))
-                    )
-                    ws.send(msg.toString())
+                    val sendBytes = if (level < 750) silenceBytes else buf
+                    val b64 = Base64.encodeToString(sendBytes, 0, read, Base64.NO_WRAP)
+                    wsSendAudioOrFrame("audio/pcm;rate=16000", b64)
                 }
             }
         }
