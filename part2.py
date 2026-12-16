@@ -507,7 +507,7 @@ class MayaForegroundService : Service() {
         } catch (_: Exception) {}
 
         val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        am.mode = AudioManager.MODE_NORMAL
+        am.mode = AudioManager.MODE_IN_COMMUNICATION
         am.isSpeakerphoneOn = true
 
         preloadContacts()
@@ -529,6 +529,10 @@ class MayaForegroundService : Service() {
         audioRecord = null
         try { audioTrack?.stop(); audioTrack?.release() } catch (_: Exception) {}
         audioTrack = null
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            am.mode = AudioManager.MODE_NORMAL
+        } catch (_: Exception) {}
         try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) {}
         wakeLock = null
 
@@ -543,7 +547,7 @@ class MayaForegroundService : Service() {
         val builder = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
             )
@@ -720,7 +724,7 @@ class MayaForegroundService : Service() {
             .put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
             .put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
             .put("prefixPaddingMs", 20)
-            .put("silenceDurationMs", 120)
+            .put("silenceDurationMs", 80)
         )
 
         return JSONObject().put("setup", JSONObject()
@@ -788,7 +792,7 @@ class MayaForegroundService : Service() {
                             if (p.has("inlineData")) {
                                 val b64 = p.getJSONObject("inlineData").optString("data", "")
                                 if (b64.isNotEmpty()) {
-                                    val pcm = Base64.decode(b64, Base64.DEFAULT)
+                                    val pcm = Base64.decode(b64, Base64.NO_WRAP)
                                     audioTrack?.write(pcm, 0, pcm.size)
                                     var sum = 0
                                     for (j in 0 until pcm.size - 1 step 2) {
@@ -1031,6 +1035,9 @@ class MayaForegroundService : Service() {
 
             val buf = ByteArray(640) // 20ms frame
             val silenceBytes = ByteArray(640)
+            var noiseFloor = 900
+            var calibFrames = 0
+            var calibSum = 0L
 
             while (isActive && isRunning && setupDone) {
                 if (System.currentTimeMillis() - lastActivityTime > 30 * 60 * 1000L) {
@@ -1050,13 +1057,25 @@ class MayaForegroundService : Service() {
                     }
                     val level = sum / (read / 2)
 
-                    if (level >= 480) {
+                    // Auto-calibrate room background noise in first 25 frames (0.5 sec)
+                    if (calibFrames < 25) {
+                        calibSum += level
+                        calibFrames++
+                        if (calibFrames == 25) {
+                            val avgAmbient = (calibSum / 25).toInt()
+                            noiseFloor = (avgAmbient + 350).coerceIn(750, 2200)
+                        }
+                    }
+
+                    val activeThreshold = if (isSpeaking) (noiseFloor * 1.6).toInt() else noiseFloor
+
+                    if (level >= activeThreshold) {
                         lastActivityTime = System.currentTimeMillis()
                     }
                     if (!isSpeaking) {
                         currentAmp = (level / 3200f).coerceIn(0.05f, 0.95f)
                     }
-                    val sendBytes = if (level < 480) silenceBytes else buf
+                    val sendBytes = if (level < activeThreshold) silenceBytes else buf
                     val b64 = Base64.encodeToString(sendBytes, 0, read, Base64.NO_WRAP)
                     wsSendAudioOrFrame("audio/pcm;rate=16000", b64)
                 }
