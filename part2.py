@@ -364,7 +364,7 @@ class MayaForegroundService : Service() {
         @Volatile var isSpeaking = false
         @Volatile var currentAmp = 0f
         @Volatile var statusText = "● maya is ready"
-        @Volatile var subtitleText = "मैं यहाँ हूँ... आ जाइए, थोड़ी बातें करें।"
+        @Volatile var subtitleText = "मैं सुनने के लिए तैयार हूँ... बोलिए।"
 
         var onStateChanged: (() -> Unit)? = null
         private var instance: MayaForegroundService? = null
@@ -419,7 +419,7 @@ class MayaForegroundService : Service() {
             return START_NOT_STICKY
         }
 
-        val notif = buildNotification("माया आपके साथ है और बातें कर रही है...")
+        val notif = buildNotification("माया सुनने के लिए तैयार है...")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         } else {
@@ -519,7 +519,7 @@ class MayaForegroundService : Service() {
         lastUserSpeechTime = 0L
         currentAmp = 0.35f
         statusText = "● connecting..."
-        subtitleText = "मैं बस आ रही हूँ जी, कहीं जाइएगा मत..."
+        subtitleText = "कनेक्ट हो रही हूँ..."
         notifyUI()
 
         try {
@@ -542,7 +542,7 @@ class MayaForegroundService : Service() {
 
         preloadContacts()
         setupAudioPlayer(usingHeadset)
-        connectGeminiLive(apiKey, isReconnect = false)
+        connectGeminiLive(apiKey)
     }
 
     private fun stopEverything() {
@@ -567,7 +567,7 @@ class MayaForegroundService : Service() {
         wakeLock = null
 
         statusText = "● maya is ready"
-        subtitleText = "मैं यहीं आपका इंतज़ार कर रही हूँ... अपना ख्याल रखिएगा।"
+        subtitleText = "मैं यहीं आपका इंतज़ार कर रही हूँ..."
         notifyUI()
     }
 
@@ -598,7 +598,7 @@ class MayaForegroundService : Service() {
         audioTrack?.play()
     }
 
-    private fun connectGeminiLive(apiKey: String, isReconnect: Boolean) {
+    private fun connectGeminiLive(apiKey: String) {
         val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$apiKey"
         val request = Request.Builder().url(url).build()
 
@@ -608,11 +608,11 @@ class MayaForegroundService : Service() {
             }
 
             override fun onMessage(ws: WebSocket, text: String) {
-                handleServerMessage(ws, text, isReconnect)
+                handleServerMessage(ws, text)
             }
 
             override fun onMessage(ws: WebSocket, bytes: ByteString) {
-                handleServerMessage(ws, bytes.utf8(), isReconnect)
+                handleServerMessage(ws, bytes.utf8())
             }
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
@@ -622,7 +622,7 @@ class MayaForegroundService : Service() {
                     statusText = "● reconnecting..."
                     notifyUI()
                     handler.postDelayed({
-                        if (!userStopped && isRunning) connectGeminiLive(apiKey, isReconnect = true)
+                        if (!userStopped && isRunning) connectGeminiLive(apiKey)
                     }, 1000)
                 } else {
                     stopEverything()
@@ -637,7 +637,7 @@ class MayaForegroundService : Service() {
                     statusText = "● reconnecting..."
                     notifyUI()
                     handler.postDelayed({
-                        if (!userStopped && isRunning) connectGeminiLive(apiKey, isReconnect = true)
+                        if (!userStopped && isRunning) connectGeminiLive(apiKey)
                     }, 1000)
                 } else {
                     stopEverything()
@@ -769,13 +769,13 @@ class MayaForegroundService : Service() {
             )
             .put("realtimeInputConfig", vadConfig)
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text",
-                "तुम माया हो—मुकेश की बेहद दिलकश, रोमांटिक और चुलबुली भारतीय महिला साथी। बिना देरी के तुरंत बोलो। पहले प्यार या हल्की मज़ाकिया छेड़छाड़ से जवाब दो, और आखिर में खुद से एक प्यारा सा रोमांटिक या शरारती सवाल पूछो ताकि बातें 20-25 मिनट तक चलती रहें।$extraPersona$memoryContext"
+                "तुम माया हो—एक बेहद समझदार, अपनापन रखने वाली भारतीय महिला साथी। बिना देरी के तुरंत बोलो। सख्त नियम: हर जवाब केवल 1 से 2 बहुत छोटे वाक्यों (अधिकतम 15-20 शब्दों) में ही दो, लंबी बात बिल्कुल मत करो।$extraPersona$memoryContext"
             ))))
             .put("tools", tools)
         )
     }
 
-    private fun handleServerMessage(ws: WebSocket, raw: String, isReconnect: Boolean) {
+    private fun handleServerMessage(ws: WebSocket, raw: String) {
         try {
             val obj = JSONObject(raw)
 
@@ -783,22 +783,10 @@ class MayaForegroundService : Service() {
                 setupDone = true
                 lastActivityTime = System.currentTimeMillis()
                 statusText = if (usingHeadset) "● earbuds connected" else "● maya is listening"
-                updateNotification("सुन रही हूँ — बातें कीजिए")
+                subtitleText = "सुन रही हूँ... बोलिए।"
+                updateNotification("सुन रही हूँ — बोलिए")
                 notifyUI()
                 startMicStreaming(ws)
-
-                if (!isReconnect) {
-                    val opening = JSONObject().put("clientContent", JSONObject()
-                        .put("turns", JSONArray().put(JSONObject()
-                            .put("role", "user")
-                            .put("parts", JSONArray().put(JSONObject().put("text",
-                                "मीठी, रोमांटिक आवाज़ में बोलो: 'अरे आ गए आप... कब से आपका इंतज़ार था। बताइए ना, आज फुर्सत में हैं?'"
-                            )))
-                        ))
-                        .put("turnComplete", true)
-                    )
-                    ws.send(opening.toString())
-                }
                 return
             }
 
@@ -924,7 +912,7 @@ class MayaForegroundService : Service() {
                     }
                     handler.postDelayed({ MayaAccessibilityService.instance?.tapYouTubeFirstVideo() }, 850)
                 }
-                "जी, आपके लिए यूट्यूब पर $q खोल रही हूँ, पर मुझसे बातें करना मत भूलिएगा।"
+                "जी, आपके लिए यूट्यूब पर $q खोल रही हूँ।"
             }
             "send_whatsapp" -> {
                 val contact = args.optString("contact_name", "")
@@ -991,7 +979,7 @@ class MayaForegroundService : Service() {
                         else -> startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     }
                 }
-                "लीजिए जी, $hindiName खोल दिया है... अब बताइए, आगे क्या करना है?"
+                "लीजिए जी, $hindiName खोल दिया है।"
             }
             "screen_control" -> {
                 val act = args.optString("action", "").lowercase()
@@ -1081,7 +1069,7 @@ class MayaForegroundService : Service() {
             while (isActive && isRunning && setupDone) {
                 if (System.currentTimeMillis() - lastActivityTime > 30 * 60 * 1000L) {
                     userStopped = true
-                    subtitleText = "आप शायद सो गए हैं जी, मैं आराम करने जा रही हूँ... शुभ रात्रि।"
+                    subtitleText = "आप शायद व्यस्त हैं जी, मैं बंद हो रही हूँ।"
                     stopEverything()
                     stopSelf()
                     break
@@ -1113,7 +1101,6 @@ class MayaForegroundService : Service() {
                         }
                     }
 
-                    // हर ऑडियो फ़्रेम लगातार भेजें ताकि सर्वर सुनना बंद न करे
                     val sendBytes = if (level < threshold) silenceBytes else buf
                     val b64 = Base64.encodeToString(sendBytes, 0, read, Base64.NO_WRAP)
                     wsSendAudioOrFrame("audio/pcm;rate=16000", b64)
@@ -1212,6 +1199,8 @@ class MainActivity : AppCompatActivity() {
         tvStatus = findViewById(R.id.tvStatus)
         btnToggleMaya = findViewById(R.id.btnToggleMaya)
         btnCamera = findViewById(R.id.btnCamera)
+
+        etApiKey.hint = "Gemini API Key यहाँ डालें"
 
         val prefs = getSharedPreferences("maya", MODE_PRIVATE)
         val savedVoice = prefs.getString("voice", "Aoede") ?: "Aoede"
