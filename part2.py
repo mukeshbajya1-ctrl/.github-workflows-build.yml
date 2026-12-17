@@ -393,6 +393,7 @@ class MayaForegroundService : Service() {
     private var setupDone = false
     private var userStopped = false
     private var lastActivityTime = 0L
+    private var lastUserSpeechTime = 0L
     private var usingHeadset = false
     private val phoneCache = HashMap<String, String>()
 
@@ -515,6 +516,7 @@ class MayaForegroundService : Service() {
         isRunning = true
         setupDone = false
         lastActivityTime = System.currentTimeMillis()
+        lastUserSpeechTime = 0L
         currentAmp = 0.35f
         statusText = "● connecting..."
         subtitleText = "मैं बस आ रही हूँ जी, कहीं जाइएगा मत..."
@@ -824,7 +826,8 @@ class MayaForegroundService : Service() {
                                     currentAmp = ((sum / (pcm.size / 2).coerceAtLeast(1)) / 5500f).coerceIn(0.3f, 1.0f)
                                     if (!isSpeaking) {
                                         isSpeaking = true
-                                        statusText = "● maya is speaking"
+                                        val diff = if (lastUserSpeechTime > 0L) (System.currentTimeMillis() - lastUserSpeechTime) / 1000f else 0f
+                                        statusText = String.format("● speaking (%.1fs)", diff)
                                         notifyUI()
                                     }
                                 }
@@ -884,14 +887,14 @@ class MayaForegroundService : Service() {
 
     private fun pushCameraFrame(b64: String) {
         if (!isRunning || !setupDone) return
-        if ((webSocket?.queueSize() ?: 0L) > 16384L) return
+        if ((webSocket?.queueSize() ?: 0L) > 32768L) return
         lastActivityTime = System.currentTimeMillis()
         wsSendAudioOrFrame("image/jpeg", b64)
     }
 
     private fun wsSendAudioOrFrame(mime: String, b64: String) {
-        // Prevent 10-15 second network backlog by dropping stale frames if socket queue exceeds 16KB
-        if ((webSocket?.queueSize() ?: 0L) > 16384L) return
+        // केवल कैमरा इमेज ड्रॉप करें; आवाज़ और सन्नाटे के पैकेट कभी न काटें
+        if (mime.startsWith("image/") && (webSocket?.queueSize() ?: 0L) > 32768L) return
         webSocket?.send("{\"realtimeInput\":{\"mediaChunks\":[{\"mimeType\":\"$mime\",\"data\":\"$b64\"}]}}")
     }
 
@@ -1071,7 +1074,6 @@ class MayaForegroundService : Service() {
                 return@launch
             }
 
-            // 40ms frame (1280 bytes = 25 packets/sec) keeps mobile 4G/5G socket queue empty with zero lag
             val buf = ByteArray(1280)
             val silenceBytes = ByteArray(1280)
             val threshold = if (usingHeadset) 400 else 650
@@ -1097,8 +1099,8 @@ class MayaForegroundService : Service() {
 
                     if (level >= threshold) {
                         lastActivityTime = System.currentTimeMillis()
+                        lastUserSpeechTime = lastActivityTime
                         loudFrames++
-                        // Instant barge-in: if user speaks for ~120ms (3 frames) while Maya is talking, cut Maya's voice immediately
                         if (isSpeaking && loudFrames >= 3) {
                             stopPlaybackImmediately()
                         }
