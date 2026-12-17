@@ -1077,7 +1077,6 @@ class MayaForegroundService : Service() {
             val silenceBytes = ByteArray(1280)
             val threshold = if (usingHeadset) 400 else 650
             var loudFrames = 0
-            var trailingSilenceLeft = 0
 
             while (isActive && isRunning && setupDone) {
                 if (System.currentTimeMillis() - lastActivityTime > 30 * 60 * 1000L) {
@@ -1101,27 +1100,23 @@ class MayaForegroundService : Service() {
                         lastActivityTime = System.currentTimeMillis()
                         lastUserSpeechTime = lastActivityTime
                         loudFrames++
-                        trailingSilenceLeft = 5 // बोलना बंद करने के बाद केवल 5 बार (200ms) सन्नाटा भेजें
                         if (isSpeaking && loudFrames >= 3) {
                             stopPlaybackImmediately()
                         }
                         if (!isSpeaking) {
                             currentAmp = (level / 3200f).coerceIn(0.05f, 0.95f)
                         }
-                        val b64 = Base64.encodeToString(buf, 0, read, Base64.NO_WRAP)
-                        wsSendAudioOrFrame("audio/pcm;rate=16000", b64)
                     } else {
                         loudFrames = 0
                         if (!isSpeaking) {
                             currentAmp = 0.05f
                         }
-                        // केवल तभी सन्नाटा भेजें जब यूज़र अभी-अभी चुप हुआ हो; लगातार खाली पैकेट भेजकर नेटवर्क जाम न करें
-                        if (trailingSilenceLeft > 0) {
-                            trailingSilenceLeft--
-                            val b64 = Base64.encodeToString(silenceBytes, 0, read, Base64.NO_WRAP)
-                            wsSendAudioOrFrame("audio/pcm;rate=16000", b64)
-                        }
                     }
+
+                    // हर ऑडियो फ़्रेम लगातार भेजें ताकि सर्वर सुनना बंद न करे
+                    val sendBytes = if (level < threshold) silenceBytes else buf
+                    val b64 = Base64.encodeToString(sendBytes, 0, read, Base64.NO_WRAP)
+                    wsSendAudioOrFrame("audio/pcm;rate=16000", b64)
                 }
             }
         }
