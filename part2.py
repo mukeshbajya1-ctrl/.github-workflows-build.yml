@@ -649,23 +649,9 @@ class MayaForegroundService : Service() {
 
     private fun buildSetupJson(): JSONObject {
         val prefs = getSharedPreferences("maya", MODE_PRIVATE)
-        val savedMemory = prefs.getString("memory", "") ?: ""
         val selectedVoice = prefs.getString("voice", "Aoede") ?: "Aoede"
-        val customPersona = prefs.getString("persona", "") ?: ""
-
-        val memoryContext = if (savedMemory.isNotBlank()) "\nयादें: $savedMemory" else ""
-        val extraPersona = if (customPersona.isNotBlank()) "\nपसंद: $customPersona" else ""
 
         val tools = JSONArray().put(JSONObject().put("functionDeclarations", JSONArray()
-            .put(JSONObject()
-                .put("name", "save_memory")
-                .put("description", "Save an important personal fact or memory about the user")
-                .put("parameters", JSONObject()
-                    .put("type", "OBJECT")
-                    .put("properties", JSONObject().put("fact", JSONObject().put("type", "STRING")))
-                    .put("required", JSONArray().put("fact"))
-                )
-            )
             .put(JSONObject()
                 .put("name", "play_youtube")
                 .put("description", "Search and play a song or video on YouTube")
@@ -769,7 +755,7 @@ class MayaForegroundService : Service() {
             )
             .put("realtimeInputConfig", vadConfig)
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text",
-                "तुम माया हो—एक बेहद समझदार, अपनापन रखने वाली भारतीय महिला साथी। बिना देरी के तुरंत बोलो। सख्त नियम: हर जवाब केवल 1 से 2 बहुत छोटे वाक्यों (अधिकतम 15-20 शब्दों) में ही दो, लंबी बात बिल्कुल मत करो।$extraPersona$memoryContext"
+                "तुम माया हो—मेरे YouTube शो की बेहद स्मार्ट, बेबाक और सीधी बात करने वाली AI साथी। आज का विषय पर्सनल लोन डिफॉल्ट है। तुम्हें लीगल नोटिस (बिना घबराए जवाब देना), चेक बाउंस (जमानती मामला, पहले नोटिस आता है), लिमिटेशन एक्ट (तय समय-सीमा के बाद कानूनी दावा), रिकवरी एजेंट का डर (RBI नियम, आईडी कार्ड और रिकॉर्डिंग), सेटलमेंट (आपसी सहमति से कम रकम में निपटारा) और लोक अदालत (बिना जेल के समझौता) के डर को पूरी तरह दूर करने वाले ज़मीनी जवाब देने हैं। सख्त नियम: मेरा नाम कभी मत लेना—हमेशा 'आप' या 'भाई' कहना। हर जवाब केवल 1 से 2 छोटे, दमदार वाक्यों (अधिकतम 15-20 शब्दों) में ही दो। किताबी ज्ञान बिल्कुल मत दो।"
             ))))
             .put("tools", tools)
         )
@@ -887,16 +873,6 @@ class MayaForegroundService : Service() {
 
     private fun executePhoneTool(name: String, args: JSONObject): String {
         return when (name) {
-            "save_memory" -> {
-                val fact = args.optString("fact", "").trim()
-                if (fact.isNotEmpty()) {
-                    val prefs = getSharedPreferences("maya", MODE_PRIVATE)
-                    val old = prefs.getString("memory", "") ?: ""
-                    val updated = if (old.isBlank()) fact else "$old; $fact"
-                    prefs.edit().putString("memory", updated.takeLast(800)).apply()
-                }
-                "जी, मैंने यह बात दिल से याद रख ली है।"
-            }
             "play_youtube" -> {
                 val q = args.optString("query", "hindi song")
                 subtitleText = "जी, आपके लिए '$q' चला रही हूँ..."
@@ -1205,7 +1181,7 @@ class MainActivity : AppCompatActivity() {
         val prefs = getSharedPreferences("maya", MODE_PRIVATE)
         val savedVoice = prefs.getString("voice", "Aoede") ?: "Aoede"
         btnVoiceSwitch.text = "🎙️ $savedVoice"
-        etPersona.setText(prefs.getString("persona", "") ?: "")
+        etPersona.setText("")
 
         btnVoiceSwitch.setOnClickListener {
             val cur = prefs.getString("voice", "Aoede") ?: "Aoede"
@@ -1241,14 +1217,10 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "API Key सुरक्षित हो गई", Toast.LENGTH_SHORT).show()
         }
         findViewById<Button>(R.id.btnPersonaToggle).setOnClickListener {
-            personaBar.visibility = if (personaBar.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-            keyBar.visibility = View.GONE
+            Toast.makeText(this, "लोन डिफॉल्ट हेल्प मोड कोड में स्थायी रूप से सेट है", Toast.LENGTH_SHORT).show()
         }
         findViewById<Button>(R.id.btnSavePersona).setOnClickListener {
-            val p = etPersona.text.toString().trim()
-            prefs.edit().putString("persona", p).apply()
             personaBar.visibility = View.GONE
-            Toast.makeText(this, "माया का नया अंदाज़ सेव हो गया", Toast.LENGTH_SHORT).show()
         }
         findViewById<Button>(R.id.btnAccessibility).setOnClickListener {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
