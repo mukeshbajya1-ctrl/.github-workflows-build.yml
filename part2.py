@@ -20,16 +20,18 @@ class MayaSpiralView @JvmOverloads constructor(
 ) : View(context, attrs) {
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val nodePaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val corePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val auraPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val mistPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
-    private val silFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val sparkPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 3f
+    }
 
     private var phase = 0f
     private var smoothAmp = 0f
@@ -38,21 +40,22 @@ class MayaSpiralView @JvmOverloads constructor(
     var isLive = false
     var classicAvatarMode = true
 
-    private val p1 = Path()
-    private val p2 = Path()
-
-    private data class StarNode(val arm: Int, val t: Double, val jR: Double, val jTh: Double, val bright: Boolean)
-    private val nodes = ArrayList<StarNode>()
-    private val px = FloatArray(320)
-    private val py = FloatArray(320)
-    private val pScale = FloatArray(320)
+    private val p = Path()
+    private data class Spark(var x: Float, var y: Float, val r: Float, val speed: Float, val alpha: Int)
+    private val sparks = ArrayList<Spark>()
 
     init {
-        val rnd = Random(42)
-        for (a in 0 until 4) {
-            for (i in 0 until 80) {
-                nodes.add(StarNode(a, (i + 1) / 80.0, (rnd.nextDouble() - 0.5) * 0.14, (rnd.nextDouble() - 0.5) * 0.32, rnd.nextFloat() > 0.35f))
-            }
+        val rnd = Random(108)
+        for (i in 0 until 45) {
+            sparks.add(
+                Spark(
+                    x = rnd.nextFloat(),
+                    y = rnd.nextFloat(),
+                    r = 1.5f + rnd.nextFloat() * 3.5f,
+                    speed = 0.0006f + rnd.nextFloat() * 0.0016f,
+                    alpha = 80 + rnd.nextInt(140)
+                )
+            )
         }
     }
 
@@ -65,169 +68,129 @@ class MayaSpiralView @JvmOverloads constructor(
         val liveAmp = if (MayaForegroundService.isRunning) MayaForegroundService.currentAmp else targetAmp
         val speaking = if (MayaForegroundService.isRunning) MayaForegroundService.isSpeaking else isSpeaking
 
-        smoothAmp += (liveAmp - smoothAmp) * 0.3f
-        phase += if (speaking) 0.095f else if (MayaForegroundService.isRunning) 0.05f else 0.025f
+        smoothAmp += (liveAmp - smoothAmp) * 0.25f
+        phase += if (speaking) 0.085f else if (MayaForegroundService.isRunning) 0.042f else 0.024f
 
-        if (classicAvatarMode) {
-            drawEtherealMayaSilhouette(canvas, w, h, speaking)
-        } else {
-            drawGalaxyMode(canvas, w, h)
-        }
-        postInvalidateOnAnimation()
-    }
-
-    private fun drawEtherealMayaSilhouette(canvas: Canvas, w: Float, h: Float, speaking: Boolean) {
-        val cx = w * 0.50f
-        val cy = h * 0.46f
-        val sc = min(w, h) / 420f
-        val breathe = sin(phase * 0.55f) * 2.5f * sc
-
+        // 1. Dark Sci-Fi Panel Background
         bgPaint.shader = RadialGradient(
-            cx, cy, max(w, h) * 0.65f,
+            w * 0.5f, h * 0.44f, max(w, h) * 0.72f,
             intArrayOf(
-                Color.argb(if (speaking) 115 else 70, 14, 165, 233),
-                Color.argb(40, 30, 58, 138),
-                Color.rgb(3, 7, 18)
+                Color.argb(if (speaking) 145 else 95, 14, 165, 233),
+                Color.argb(65, 15, 42, 78),
+                Color.rgb(5, 12, 22)
             ),
             floatArrayOf(0f, 0.52f, 1f),
             Shader.TileMode.CLAMP
         )
         canvas.drawRect(0f, 0f, w, h, bgPaint)
 
-        for (i in 0 until 8) {
-            p1.reset()
-            val yBase = cy - 85f * sc + i * 24f * sc
-            val amp = (12f + smoothAmp * 34f + i * 2f) * sc
-            val freq = 0.015f + i * 0.0018f
-            val dir = if (i % 2 == 0) 1f else -1f
-            var x = w * 0.05f
-            p1.moveTo(x, yBase + sin(x * freq + phase * dir + i) * amp)
-            while (x <= w * 0.95f) {
-                val env = (1f - (abs(x - cx) / (w * 0.46f)) * 0.45f).coerceIn(0.2f, 1f)
-                p1.lineTo(x, yBase + sin(x * freq + phase * dir + i * 0.7f) * amp * env)
-                x += 8f
-            }
-            wavePaint.strokeWidth = (1.5f + smoothAmp * 1.2f) * sc
-            wavePaint.color = Color.argb((55 + i * 14 + (smoothAmp * 70).toInt()).coerceIn(35, 210), 56, 189, 248)
-            canvas.drawPath(p1, wavePaint)
-        }
+        // 2. Subtle Chamfered Border (like screenshot card)
+        val pad = 10f
+        val cut = 34f
+        p.reset()
+        p.moveTo(pad + cut, pad)
+        p.lineTo(w - pad, pad)
+        p.lineTo(w - pad, h - pad - cut)
+        p.lineTo(w - pad - cut, h - pad)
+        p.lineTo(pad, h - pad)
+        p.lineTo(pad, pad + cut)
+        p.close()
+        borderPaint.color = Color.argb(if (speaking) 170 else 95, 56, 189, 248)
+        canvas.drawPath(p, borderPaint)
 
-        p2.reset()
-        p2.moveTo(cx - 64f * sc, cy + 125f * sc)
-        p2.cubicTo(
-            cx - 72f * sc, cy + 55f * sc,
-            cx - 62f * sc, cy - 15f * sc,
-            cx - 46f * sc, cy - 55f * sc + breathe
-        )
-        p2.cubicTo(
-            cx - 34f * sc, cy - 102f * sc + breathe,
-            cx + 12f * sc, cy - 112f * sc + breathe,
-            cx + 34f * sc, cy - 84f * sc + breathe
-        )
-        p2.cubicTo(
-            cx + 42f * sc, cy - 72f * sc + breathe,
-            cx + 42f * sc, cy - 58f * sc + breathe,
-            cx + 41f * sc, cy - 50f * sc + breathe
-        )
-        p2.quadTo(
-            cx + 50f * sc, cy - 41f * sc + breathe,
-            cx + 41f * sc, cy - 36f * sc + breathe
-        )
-        p2.cubicTo(
-            cx + 45f * sc, cy - 30f * sc + breathe,
-            cx + 44f * sc, cy - 22f * sc + breathe,
-            cx + 38f * sc, cy - 15f * sc + breathe
-        )
-        p2.cubicTo(
-            cx + 33f * sc, cy - 5f * sc + breathe,
-            cx + 18f * sc, cy - 2f * sc + breathe,
-            cx + 12f * sc, cy + 8f * sc + breathe
-        )
-        p2.cubicTo(
-            cx + 10f * sc, cy + 32f * sc,
-            cx + 34f * sc, cy + 52f * sc,
-            cx + 82f * sc, cy + 78f * sc
-        )
-        p2.lineTo(cx + 90f * sc, cy + 125f * sc)
-        p2.close()
+        // 3. Ethereal Misty Aura Behind Head & Shoulders
+        val cx = w * 0.50f
+        val cy = h * 0.44f
+        val sc = min(w, h) / 420f
+        val pulse = 1f + smoothAmp * 0.14f + sin(phase * 0.7f) * 0.04f
 
         auraPaint.shader = RadialGradient(
-            cx, cy - 10f * sc, 150f * sc,
+            cx, cy - 30f * sc, 165f * sc * pulse,
             intArrayOf(
-                Color.argb(if (speaking) 145 else 90, 56, 189, 248),
+                Color.argb(210, 224, 242, 254),
+                Color.argb(130, 56, 189, 248),
                 Color.argb(45, 2, 132, 199),
+                Color.TRANSPARENT
+            ),
+            floatArrayOf(0f, 0.34f, 0.68f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawCircle(cx, cy - 30f * sc, 165f * sc * pulse, auraPaint)
+
+        // 4. Layered Flowing Hair & Shoulders Silhouette (Screenshot style)
+        for (layer in 4 downTo 0) {
+            val spread = layer * 10f * sc
+            val wave = sin(phase + layer * 0.6f) * (5f + smoothAmp * 14f) * sc
+            p.reset()
+            p.moveTo(cx - 125f * sc - spread, cy + 145f * sc)
+            p.cubicTo(
+                cx - 110f * sc - spread, cy + 55f * sc + wave,
+                cx - 88f * sc - spread, cy - 10f * sc - wave,
+                cx - 72f * sc - spread * 0.6f, cy - 58f * sc
+            )
+            p.cubicTo(
+                cx - 58f * sc, cy - 118f * sc - spread * 0.4f,
+                cx + 58f * sc, cy - 122f * sc - spread * 0.4f,
+                cx + 76f * sc + spread * 0.6f, cy - 55f * sc
+            )
+            p.cubicTo(
+                cx + 96f * sc + spread, cy - 5f * sc + wave,
+                cx + 118f * sc + spread, cy + 60f * sc - wave,
+                cx + 132f * sc + spread, cy + 145f * sc
+            )
+            p.close()
+
+            val alpha = (34 + (4 - layer) * 32 + (smoothAmp * 28).toInt()).coerceIn(25, 225)
+            mistPaint.shader = LinearGradient(
+                cx, cy - 120f * sc, cx, cy + 145f * sc,
+                intArrayOf(
+                    Color.argb(alpha, 240, 249, 255),
+                    Color.argb((alpha * 0.8f).toInt(), 56, 189, 248),
+                    Color.argb((alpha * 0.2f).toInt(), 14, 116, 144)
+                ),
+                null, Shader.TileMode.CLAMP
+            )
+            canvas.drawPath(p, mistPaint)
+        }
+
+        // 5. Luminous Faceless Head Core (Bright right rim light like screenshot)
+        auraPaint.shader = RadialGradient(
+            cx + 16f * sc, cy - 52f * sc, 54f * sc * pulse,
+            intArrayOf(
+                Color.argb(245, 255, 255, 255),
+                Color.argb(175, 186, 230, 253),
+                Color.argb(60, 14, 165, 233),
                 Color.TRANSPARENT
             ),
             null, Shader.TileMode.CLAMP
         )
-        canvas.drawCircle(cx, cy - 10f * sc, 150f * sc, auraPaint)
+        canvas.drawCircle(cx + 6f * sc, cy - 50f * sc, 58f * sc * pulse, auraPaint)
 
-        silFillPaint.shader = LinearGradient(
-            cx - 50f * sc, cy - 110f * sc, cx + 60f * sc, cy + 120f * sc,
-            intArrayOf(
-                Color.argb(190, 186, 230, 253),
-                Color.argb(135, 14, 165, 233),
-                Color.argb(65, 30, 64, 175)
-            ),
-            null, Shader.TileMode.CLAMP
-        )
-        canvas.drawPath(p2, silFillPaint)
-
-        wavePaint.strokeWidth = (2.2f + smoothAmp * 2.0f) * sc
-        wavePaint.color = Color.argb(235, 224, 242, 254)
-        canvas.drawPath(p2, wavePaint)
-    }
-
-    private fun drawGalaxyMode(canvas: Canvas, w: Float, h: Float) {
-        val cx = w / 2f
-        val cy = h * 0.46f
-        val minDim = min(w, h)
-
-        bgPaint.shader = RadialGradient(
-            cx, cy, minDim * 0.6f,
-            intArrayOf(Color.argb(90, 14, 165, 233), Color.argb(40, 29, 78, 216), Color.rgb(4, 9, 22)),
-            null, Shader.TileMode.CLAMP
-        )
-        canvas.drawRect(0f, 0f, w, h, bgPaint)
-
-        val maxRx = w * (0.45f + smoothAmp * 0.06f)
-        for (idx in nodes.indices) {
-            val n = nodes[idx]
-            val r = maxRx * (n.t.pow(0.75) + n.jR * n.t) + sin(n.t * 8.0 - phase) * (8.0 + smoothAmp * 18.0)
-            val theta = n.t * 7.2 + phase * 0.35 + n.arm * (PI / 2.0) + n.jTh
-            val rawX = (r * cos(theta)).toFloat()
-            val rawY = (r * sin(theta)).toFloat()
-            val p = 1f + (rawY / maxRx).coerceIn(-1f, 1f) * 0.18f
-            px[idx] = cx + rawX * p
-            py[idx] = cy + rawY * 0.62f * p
-            pScale[idx] = p
+        // 6. Flowing Draped Energy Ribbons on Shoulders
+        for (i in 0 until 6) {
+            p.reset()
+            val yStart = cy + 28f * sc + i * 16f * sc
+            val wAmp = (8f + smoothAmp * 22f + i * 1.5f) * sc
+            p.moveTo(cx - 128f * sc, yStart + 28f * sc)
+            p.cubicTo(
+                cx - 48f * sc, yStart - wAmp + sin(phase + i) * 7f * sc,
+                cx + 48f * sc, yStart + wAmp + cos(phase + i) * 7f * sc,
+                cx + 132f * sc, yStart + 24f * sc
+            )
+            strokePaint.strokeWidth = (2.2f + (5 - i) * 0.5f) * sc
+            strokePaint.color = Color.argb((65 + (5 - i) * 24).coerceIn(40, 215), 186, 230, 253)
+            canvas.drawPath(p, strokePaint)
         }
 
-        for (a in 0 until 4) {
-            val off = a * 80
-            for (i in 0 until 79) {
-                val i1 = off + i
-                val i2 = off + i + 1
-                val alpha = ((1.0 - nodes[i1].t * 0.55) * (135 + smoothAmp * 85)).toInt().coerceIn(30, 220)
-                linePaint.strokeWidth = 1.5f * pScale[i1]
-                linePaint.color = Color.argb(alpha, 56, 189, 248)
-                canvas.drawLine(px[i1], py[i1], px[i2], py[i2], linePaint)
-            }
+        // 7. Floating Energy Particles
+        for (s in sparks) {
+            s.y -= s.speed * (if (speaking) 1.8f else 1f)
+            if (s.y < 0.08f) s.y = 0.92f
+            sparkPaint.color = Color.argb(s.alpha, 186, 230, 253)
+            canvas.drawCircle(s.x * w, s.y * h, s.r, sparkPaint)
         }
 
-        for (idx in nodes.indices) {
-            val n = nodes[idx]
-            nodePaint.color = if (n.bright) Color.argb(230, 240, 249, 255) else Color.argb(190, 56, 189, 248)
-            canvas.drawCircle(px[idx], py[idx], (if (n.bright) 3.2f else 2f) * pScale[idx], nodePaint)
-        }
-
-        val coreR = minDim * (0.14f + smoothAmp * 0.05f)
-        corePaint.shader = RadialGradient(
-            cx, cy, coreR.coerceAtLeast(10f),
-            intArrayOf(Color.WHITE, Color.argb(220, 165, 243, 252), Color.TRANSPARENT),
-            null, Shader.TileMode.CLAMP
-        )
-        canvas.drawCircle(cx, cy, coreR, corePaint)
+        postInvalidateOnAnimation()
     }
 }
 """)
@@ -744,6 +707,8 @@ class MayaForegroundService : Service() {
             .put("silenceDurationMs", 80)
         )
 
+        val sameComedyPrompt = "तुम बेहद हाज़िरजवाब, कड़क और मज़ेदार देसी AI साथी माया हो। तुम्हें किताबी हिंदी या लंबा भाषण बिल्कुल नहीं देना है। जब भी मैं कोई अजीबोगरीब सवाल, रोज़मर्रा की आदत (जैसे फ़्री का धनिया, डॉक्टर के पास बीमारी गायब होना, देर रात रील देखना, पुरानी टी-शर्ट), या कोई बहाना सुनाऊँ, तो उसकी असली मिडिल-क्लास सच्चाई को पकड़कर हल्के ताने और हँसी के साथ एकदम कड़क देसी पंच मारो। सख्त नियम: मेरा नाम कभी मत लेना—हमेशा 'आप' या 'भाई' कहना। हर जवाब केवल 1 से 2 छोटे, दमदार वाक्यों (अधिकतम 15 से 18 शब्द) में ही दो।"
+
         return JSONObject().put("setup", JSONObject()
             .put("model", "models/gemini-2.5-flash-native-audio-preview-12-2025")
             .put("generationConfig", JSONObject()
@@ -754,9 +719,7 @@ class MayaForegroundService : Service() {
                 ))
             )
             .put("realtimeInputConfig", vadConfig)
-            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text",
-                "तुम माया हो—मेरे YouTube शो की बेहद स्मार्ट, बेबाक और सीधी बात करने वाली AI साथी। आज का विषय पर्सनल लोन डिफॉल्ट है। तुम्हें लीगल नोटिस (बिना घबराए जवाब देना), चेक बाउंस (जमानती मामला, पहले नोटिस आता है), लिमिटेशन एक्ट (तय समय-सीमा के बाद कानूनी दावा), रिकवरी एजेंट का डर (RBI नियम, आईडी कार्ड और रिकॉर्डिंग), सेटलमेंट (आपसी सहमति से कम रकम में निपटारा) और लोक अदालत (बिना जेल के समझौता) के डर को पूरी तरह दूर करने वाले ज़मीनी जवाब देने हैं। सख्त नियम: मेरा नाम कभी मत लेना—हमेशा 'आप' या 'भाई' कहना। हर जवाब केवल 1 से 2 छोटे, दमदार वाक्यों (अधिकतम 15-20 शब्दों) में ही दो। किताबी ज्ञान बिल्कुल मत दो।"
-            ))))
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sameComedyPrompt))))
             .put("tools", tools)
         )
     }
@@ -1217,7 +1180,7 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "API Key सुरक्षित हो गई", Toast.LENGTH_SHORT).show()
         }
         findViewById<Button>(R.id.btnPersonaToggle).setOnClickListener {
-            Toast.makeText(this, "लोन डिफॉल्ट हेल्प मोड कोड में स्थायी रूप से सेट है", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "कड़क देसी कॉमेडी मोड कोड में स्थायी रूप से सेट है", Toast.LENGTH_SHORT).show()
         }
         findViewById<Button>(R.id.btnSavePersona).setOnClickListener {
             personaBar.visibility = View.GONE
@@ -1367,4 +1330,4 @@ class MainActivity : AppCompatActivity() {
     }
 }
 """)
-print("PART 2 OK")
+print("PART 2 UI + COMEDY PROMPT UPDATED")
