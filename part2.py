@@ -21,12 +21,15 @@ class MayaSpiralView @JvmOverloads constructor(
 ) : View(context, attrs) {
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val auraPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val mistPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val glowStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
+    }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
     }
     private val sparkPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -46,15 +49,16 @@ class MayaSpiralView @JvmOverloads constructor(
     private val sparks = ArrayList<Spark>()
 
     init {
+        setLayerType(LAYER_TYPE_SOFTWARE, null)
         val rnd = Random(108)
-        for (i in 0 until 55) {
+        for (i in 0 until 60) {
             sparks.add(
                 Spark(
                     x = rnd.nextFloat(),
                     y = rnd.nextFloat(),
-                    r = 1.5f + rnd.nextFloat() * 3.8f,
-                    speed = 0.0005f + rnd.nextFloat() * 0.0018f,
-                    alpha = 90 + rnd.nextInt(150)
+                    r = 1.2f + rnd.nextFloat() * 3.0f,
+                    speed = 0.0004f + rnd.nextFloat() * 0.0014f,
+                    alpha = 70 + rnd.nextInt(150)
                 )
             )
         }
@@ -69,23 +73,23 @@ class MayaSpiralView @JvmOverloads constructor(
         val liveAmp = if (MayaForegroundService.isRunning) MayaForegroundService.currentAmp else targetAmp
         val speaking = if (MayaForegroundService.isRunning) MayaForegroundService.isSpeaking else isSpeaking
 
-        smoothAmp += (liveAmp - smoothAmp) * 0.25f
-        phase += if (speaking) 0.09f else if (MayaForegroundService.isRunning) 0.045f else 0.024f
+        smoothAmp += (liveAmp - smoothAmp) * 0.22f
+        phase += if (speaking) 0.075f else if (MayaForegroundService.isRunning) 0.038f else 0.020f
 
-        // 1. Deep Sci-Fi Radial Background (GREEN THEME)
+        // 1. Deep Cyan-Dark Sci-Fi Background
         bgPaint.shader = RadialGradient(
-            w * 0.5f, h * 0.45f, max(w, h) * 0.72f,
+            w * 0.52f, h * 0.44f, max(w, h) * 0.72f,
             intArrayOf(
-                Color.argb(if (speaking) 160 else 100, 16, 185, 129),
-                Color.argb(70, 6, 78, 59),
-                Color.rgb(4, 15, 10)
+                Color.argb(if (speaking) 180 else 130, 56, 189, 248),
+                Color.argb(100, 14, 116, 144),
+                Color.rgb(6, 20, 32)
             ),
-            floatArrayOf(0f, 0.50f, 1f),
+            floatArrayOf(0f, 0.45f, 1f),
             Shader.TileMode.CLAMP
         )
         canvas.drawRect(0f, 0f, w, h, bgPaint)
 
-        // 2. Chamfered HUD Border (GREEN)
+        // 2. Chamfered HUD Border
         val pad = 10f
         val cut = 34f
         p.reset()
@@ -96,106 +100,146 @@ class MayaSpiralView @JvmOverloads constructor(
         p.lineTo(pad, h - pad)
         p.lineTo(pad, pad + cut)
         p.close()
-        borderPaint.color = Color.argb(if (speaking) 210 else 120, 74, 222, 128)
+        borderPaint.color = Color.argb(if (speaking) 210 else 125, 125, 211, 252)
         canvas.drawPath(p, borderPaint)
 
         val cx = w * 0.50f
-        val cy = h * 0.46f
+        val cy = h * 0.47f
         val sc = min(w, h) / 400f
-        val pulse = 1f + smoothAmp * 0.16f + sin(phase * 0.7f) * 0.04f
+        val pulse = 1f + smoothAmp * 0.12f + sin(phase * 0.7f) * 0.025f
+        val wave = sin(phase) * (5f + smoothAmp * 10f) * sc
 
-        // 3. Soft Back Aura (GREEN)
-        auraPaint.shader = RadialGradient(
-            cx, cy - 25f * sc, 155f * sc * pulse,
+        // 3. Soft Outer Smoky Halo
+        mistPaint.maskFilter = BlurMaskFilter(38f * sc, BlurMaskFilter.Blur.NORMAL)
+        mistPaint.shader = RadialGradient(
+            cx, cy - 18f * sc, 160f * sc * pulse,
             intArrayOf(
-                Color.argb(200, 187, 247, 208),
-                Color.argb(120, 34, 197, 94),
-                Color.argb(35, 21, 128, 61),
+                Color.argb(165, 186, 230, 253),
+                Color.argb(95, 56, 189, 248),
                 Color.TRANSPARENT
             ),
-            floatArrayOf(0f, 0.35f, 0.70f, 1f),
+            floatArrayOf(0f, 0.45f, 1f),
             Shader.TileMode.CLAMP
         )
-        canvas.drawCircle(cx, cy - 25f * sc, 155f * sc * pulse, auraPaint)
+        canvas.drawCircle(cx, cy - 18f * sc, 160f * sc * pulse, mistPaint)
 
-        // 4. Sculpted Shoulders & Flowing Mist (GREEN)
-        for (layer in 4 downTo 0) {
-            val spread = layer * 9f * sc
-            val wave = sin(phase + layer * 0.7f) * (6f + smoothAmp * 16f) * sc
+        // 4. Flowing Wavy Hair & Shoulders (Smoky Layers)
+        val hairWidths = floatArrayOf(46f, 30f, 16f, 8f)
+        val hairAlphas = intArrayOf(65, 110, 165, 215)
+
+        for (i in hairWidths.indices) {
+            val spread = (3 - i) * 7f * sc
+            val w1 = wave * (0.6f + i * 0.2f)
+            glowStroke.maskFilter = BlurMaskFilter((26f - i * 5f) * sc, BlurMaskFilter.Blur.NORMAL)
+            glowStroke.strokeWidth = hairWidths[i] * sc
+            glowStroke.color = Color.argb(hairAlphas[i], 186, 230, 253)
+
+            // Left flowing wavy hair
             p.reset()
-            p.moveTo(cx - 145f * sc - spread, cy + 125f * sc)
+            p.moveTo(cx + 4f * sc, cy - 118f * sc)
             p.cubicTo(
-                cx - 115f * sc - spread, cy + 58f * sc + wave * 0.4f,
-                cx - 72f * sc - spread * 0.5f, cy + 28f * sc,
-                cx - 34f * sc, cy + 10f * sc
+                cx - 48f * sc - spread, cy - 112f * sc,
+                cx - 88f * sc - spread - w1, cy - 55f * sc,
+                cx - 64f * sc - spread + w1 * 0.6f, cy - 5f * sc
             )
             p.cubicTo(
-                cx - 58f * sc - spread * 0.6f, cy - 18f * sc - wave * 0.5f,
-                cx - 74f * sc - spread * 0.7f, cy - 68f * sc,
-                cx - 42f * sc, cy - 112f * sc
+                cx - 95f * sc - spread, cy + 25f * sc,
+                cx - 125f * sc - spread, cy + 52f * sc,
+                cx - 148f * sc - spread, cy + 88f * sc
             )
-            p.cubicTo(
-                cx - 15f * sc, cy - 132f * sc - spread * 0.3f,
-                cx + 15f * sc, cy - 132f * sc - spread * 0.3f,
-                cx + 42f * sc, cy - 112f * sc
-            )
-            p.cubicTo(
-                cx + 78f * sc + spread * 0.7f, cy - 65f * sc,
-                cx + 62f * sc + spread * 0.6f, cy - 16f * sc + wave * 0.5f,
-                cx + 34f * sc, cy + 10f * sc
-            )
-            p.cubicTo(
-                cx + 72f * sc + spread * 0.5f, cy + 28f * sc,
-                cx + 115f * sc + spread, cy + 58f * sc - wave * 0.4f,
-                cx + 145f * sc + spread, cy + 125f * sc
-            )
-            p.close()
+            canvas.drawPath(p, glowStroke)
 
-            val alpha = (30 + (4 - layer) * 32 + (smoothAmp * 26).toInt()).coerceIn(20, 215)
-            mistPaint.shader = LinearGradient(
-                cx, cy - 130f * sc, cx, cy + 125f * sc,
-                intArrayOf(
-                    Color.argb(alpha, 240, 253, 244),
-                    Color.argb((alpha * 0.85f).toInt(), 34, 197, 94),
-                    Color.argb((alpha * 0.15f).toInt(), 21, 128, 61)
-                ),
-                null, Shader.TileMode.CLAMP
+            // Right flowing wavy hair
+            p.reset()
+            p.moveTo(cx + 4f * sc, cy - 118f * sc)
+            p.cubicTo(
+                cx + 55f * sc + spread, cy - 112f * sc,
+                cx + 88f * sc + spread + w1, cy - 52f * sc,
+                cx + 76f * sc + spread - w1 * 0.5f, cy - 2f * sc
             )
-            canvas.drawPath(p, mistPaint)
+            p.cubicTo(
+                cx + 102f * sc + spread, cy + 28f * sc,
+                cx + 128f * sc + spread, cy + 58f * sc,
+                cx + 148f * sc + spread, cy + 92f * sc
+            )
+            canvas.drawPath(p, glowStroke)
         }
 
-        // 5. Crisp Glowing Face & Rim Light (GREEN)
-        auraPaint.shader = RadialGradient(
-            cx + 14f * sc, cy - 58f * sc, 48f * sc * pulse,
+        // 5. Smoky Face Center (dark inside with bright glowing right cheek/rim)
+        mistPaint.maskFilter = BlurMaskFilter(18f * sc, BlurMaskFilter.Blur.NORMAL)
+        mistPaint.shader = RadialGradient(
+            cx + 12f * sc, cy - 52f * sc, 54f * sc * pulse,
             intArrayOf(
                 Color.argb(245, 255, 255, 255),
-                Color.argb(170, 187, 247, 208),
-                Color.argb(55, 22, 163, 74),
+                Color.argb(180, 186, 230, 253),
+                Color.argb(60, 14, 165, 233),
                 Color.TRANSPARENT
             ),
             null, Shader.TileMode.CLAMP
         )
-        canvas.drawCircle(cx + 4f * sc, cy - 56f * sc, 52f * sc * pulse, auraPaint)
+        canvas.drawOval(
+            cx - 32f * sc, cy - 102f * sc,
+            cx + 44f * sc, cy - 4f * sc,
+            mistPaint
+        )
 
-        // 6. Live Audio Wave Bars (Moves with Maya's voice for video)
+        mistPaint.maskFilter = BlurMaskFilter(16f * sc, BlurMaskFilter.Blur.NORMAL)
+        mistPaint.shader = null
+        mistPaint.color = Color.argb(115, 10, 48, 70)
+        canvas.drawOval(
+            cx - 28f * sc, cy - 92f * sc,
+            cx + 18f * sc, cy - 18f * sc,
+            mistPaint
+        )
+
+        // 6. Draped Shoulder Folds
+        glowStroke.maskFilter = BlurMaskFilter(16f * sc, BlurMaskFilter.Blur.NORMAL)
+        glowStroke.strokeWidth = 24f * sc
+        glowStroke.color = Color.argb(135, 125, 211, 252)
+
+        p.reset()
+        p.moveTo(cx - 140f * sc, cy + 98f * sc)
+        p.cubicTo(
+            cx - 75f * sc, cy + 48f * sc,
+            cx + 65f * sc, cy + 48f * sc,
+            cx + 140f * sc, cy + 98f * sc
+        )
+        canvas.drawPath(p, glowStroke)
+
+        glowStroke.maskFilter = BlurMaskFilter(8f * sc, BlurMaskFilter.Blur.NORMAL)
+        glowStroke.strokeWidth = 7f * sc
+        glowStroke.color = Color.argb(200, 240, 249, 255)
+        p.reset()
+        p.moveTo(cx - 95f * sc, cy + 28f * sc + wave * 0.3f)
+        p.cubicTo(
+            cx - 35f * sc, cy + 68f * sc,
+            cx + 35f * sc, cy + 62f * sc,
+            cx + 108f * sc, cy + 24f * sc - wave * 0.3f
+        )
+        canvas.drawPath(p, glowStroke)
+
+        mistPaint.maskFilter = null
+        glowStroke.maskFilter = null
+
+        // 7. Live Audio Wave Bars
         val waveCount = 18
         val waveW = 190f * sc
         val startX = cx - waveW / 2f
-        val barY = cy + 108f * sc
+        val barY = cy + 114f * sc
         strokePaint.strokeWidth = 3.5f * sc
         for (i in 0 until waveCount) {
             val x = startX + (waveW / (waveCount - 1)) * i
             val n = sin(phase * 1.4f + i * 0.55f)
             val barH = (if (speaking) (8f + abs(n) * 28f * smoothAmp.coerceAtLeast(0.4f)) else (4f + abs(n) * 6f)) * sc
-            strokePaint.color = Color.argb(if (speaking) 225 else 115, 134, 239, 172)
+            strokePaint.color = Color.argb(if (speaking) 230 else 120, 186, 230, 253)
             canvas.drawLine(x, barY - barH / 2f, x, barY + barH / 2f, strokePaint)
         }
 
-        // 7. Floating Energy Particles
+        // 8. Floating Energy Particles
         for (s in sparks) {
-            s.y -= s.speed * (if (speaking) 2.0f else 1f)
+            s.y -= s.speed * (if (speaking) 1.8f else 1f)
             if (s.y < 0.06f) s.y = 0.94f
-            sparkPaint.color = Color.argb(s.alpha, 187, 247, 208)
+            sparkPaint.color = Color.argb(s.alpha, 224, 242, 254)
             canvas.drawCircle(s.x * w, s.y * h, s.r, sparkPaint)
         }
 
@@ -622,6 +666,7 @@ class MayaForegroundService : Service() {
     private fun buildSetupJson(): JSONObject {
         val prefs = getSharedPreferences("maya", MODE_PRIVATE)
         val selectedVoice = prefs.getString("voice", "Aoede") ?: "Aoede"
+        val voiceMood = prefs.getString("voice_mood", "सस्पेंस") ?: "सस्पेंस"
 
         val tools = JSONArray().put(JSONObject().put("functionDeclarations", JSONArray()
             .put(JSONObject()
@@ -716,12 +761,25 @@ class MayaForegroundService : Service() {
             .put("silenceDurationMs", 80)
         )
 
-        val sameComedyPrompt = "तुम बेहद हाज़िरजवाब, कड़क और मज़ेदार देसी AI साथी माया हो। तुम्हें किताबी हिंदी या लंबा भाषण बिल्कुल नहीं देना है। जब भी मैं कोई अजीबोगरीब सवाल, रोज़मर्रा की आदत (जैसे फ़्री का धनिया, डॉक्टर के पास बीमारी गायब होना, देर रात रील देखना, पुरानी टी-शर्ट), या कोई बहाना सुनाऊँ, तो उसकी असली मिडिल-क्लास सच्चाई को पकड़कर हल्के ताने और हँसी के साथ एकदम कड़क देसी पंच मारो। सख्त नियम: मेरा नाम कभी मत लेना—हमेशा 'आप' या 'भाई' कहना। हर जवाब केवल 1 से 2 छोटे, दमदार वाक्यों (अधिकतम 15 से 18 शब्द) में ही दो।"
+        val moodInstruction = when (voiceMood) {
+            "रोमांटिक" -> "तुम्हारे बोलने का लहज़ा बेहद कोमल, मधुर, भावनात्मक और रोमांटिक होना चाहिए। आवाज़ में हल्का ठहराव और अपनापन रखो।"
+            "सस्पेंस" -> "तुम्हारे बोलने का लहज़ा बेहद गंभीर, धीमा, रहस्यमयी और सस्पेंस से भरा होना चाहिए, जैसे किसी थ्रिलर कहानी या डॉक्यूमेंट्री की नैरेटर बोल रही हो।"
+            else -> "तुम्हारे बोलने का लहज़ा साफ़, शांत और स्वाभाविक होना चाहिए।"
+        }
+
+        val cleanHindiPrompt = """
+            तुम माया हो—एक समझदार और प्रभावशाली हिंदी AI साथी।
+            तुम्हें हमेशा केवल शुद्ध, साफ़ और बोलचाल की स्वाभाविक हिंदी में ही बात करनी है।
+            किसी भी तरह की देसी भाषा, ताने, मज़ाकिया पंच या गाली-गलौज का बिल्कुल इस्तेमाल मत करो।
+            $moodInstruction
+            हर जवाब छोटा, असरदार और सटीक रखो (अधिकतम 1 से 2 वाक्य)। हमेशा सम्मान के साथ 'आप' कहकर बात करो।
+        """.trimIndent()
+
         val customScript = prefs.getString("persona", "") ?: ""
         val finalPrompt = if (customScript.isNotBlank()) {
-            "$sameComedyPrompt\n\nख़ास स्क्रिप्ट (अगर इनसे जुड़ा सवाल हो तो बिल्कुल यही शब्द बोलना):\n$customScript"
+            "$cleanHindiPrompt\n\nख़ास स्क्रिप्ट या वॉइस नोट निर्देश:\n$customScript"
         } else {
-            sameComedyPrompt
+            cleanHindiPrompt
         }
 
         return JSONObject().put("setup", JSONObject()
@@ -1098,6 +1156,7 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.speech.RecognizerIntent
 import android.util.Base64
 import android.view.View
 import android.widget.*
@@ -1133,7 +1192,8 @@ class MainActivity : AppCompatActivity() {
     private var useFrontCam = true
     private var cameraProvider: ProcessCameraProvider? = null
 
-    // Male aur Female dono आवाज़ें (Gemini Live Native Voices)
+    private val VOICE_NOTE_REQ = 305
+    private val moods = listOf("सस्पेंस", "रोमांटिक", "नॉर्मल")
     private val voices = listOf("Aoede", "Kore", "Zephyr", "Charon", "Fenrir", "Puck", "Orus")
     private val voiceLabels = mapOf(
         "Aoede" to "Aoede (महिला)",
@@ -1149,7 +1209,6 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        // Full-screen mode for clean video recording
         window.decorView.systemUiVisibility = (
             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
             or View.SYSTEM_UI_FLAG_FULLSCREEN
@@ -1179,30 +1238,68 @@ class MainActivity : AppCompatActivity() {
 
         val prefs = getSharedPreferences("maya", MODE_PRIVATE)
         val savedVoice = prefs.getString("voice", "Aoede") ?: "Aoede"
-        btnVoiceSwitch.text = "🎙️ ${voiceLabels[savedVoice] ?: savedVoice}"
+        val savedMood = prefs.getString("voice_mood", "सस्पेंस") ?: "सस्पेंस"
+        btnVoiceSwitch.text = "🎙️ ${voiceLabels[savedVoice] ?: savedVoice} | 🎭 $savedMood"
 
         val savedPersona = prefs.getString("persona", "") ?: ""
         etPersona.setText(savedPersona)
-        etPersona.hint = "अपनी नई स्क्रिप्ट या निर्देश यहाँ पेस्ट करें..."
+        etPersona.hint = "अपनी नई स्क्रिप्ट या वॉइस नोट निर्देश यहाँ लिखें..."
 
+        // एक ही टैप में आवाज़ (Male/Female) बदलें; लंबे प्रेस पर मूड (सस्पेंस/रोमांटिक/नॉर्मल) बदलें
         btnVoiceSwitch.setOnClickListener {
             val cur = prefs.getString("voice", "Aoede") ?: "Aoede"
             val idx = voices.indexOf(cur).takeIf { it >= 0 } ?: 0
             val next = voices[(idx + 1) % voices.size]
+            val mood = prefs.getString("voice_mood", "सस्पेंस") ?: "सस्पेंस"
             prefs.edit().putString("voice", next).apply()
             val label = voiceLabels[next] ?: next
-            btnVoiceSwitch.text = "🎙️ $label"
-            Toast.makeText(this, "आवाज़ बदली गई: $label (अगली बार START AI पर लागू होगी)", Toast.LENGTH_SHORT).show()
+            btnVoiceSwitch.text = "🎙️ $label | 🎭 $mood"
+            Toast.makeText(this, "आवाज़: $label (मूड बदलने के लिए देर तक दबाएँ)", Toast.LENGTH_SHORT).show()
         }
+
+        btnVoiceSwitch.setOnLongClickListener {
+            val curMood = prefs.getString("voice_mood", "सस्पेंस") ?: "सस्पेंस"
+            val idx = moods.indexOf(curMood).takeIf { it >= 0 } ?: 0
+            val nextMood = moods[(idx + 1) % moods.size]
+            val v = prefs.getString("voice", "Aoede") ?: "Aoede"
+            prefs.edit().putString("voice_mood", nextMood).apply()
+            btnVoiceSwitch.text = "🎙️ ${voiceLabels[v] ?: v} | 🎭 $nextMood"
+            Toast.makeText(this, "आवाज़ का अंदाज़ बदला: $nextMood (अगली बार START AI पर लागू)", Toast.LENGTH_SHORT).show()
+            true
+        }
+
+        // स्क्रिप्ट बॉक्स के बगल में ही वॉइस नोट आइकॉन (डायरेक्ट कोड से जोड़ा गया ताकि XML बिना बदले चले)
+        val voiceNoteBtn = Button(this).apply {
+            text = "🎤"
+            setTextColor(Color.parseColor("#38BDF8"))
+            backgroundTintList = ColorStateList.valueOf(Color.parseColor("#0F172A"))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = 8 }
+            setOnClickListener {
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+                    putExtra(RecognizerIntent.EXTRA_PROMPT, "हिंदी में स्क्रिप्ट या वॉइस नोट बोलें...")
+                }
+                try {
+                    startActivityForResult(intent, VOICE_NOTE_REQ)
+                } catch (_: Exception) {
+                    Toast.makeText(this@MainActivity, "वॉइस टाइपिंग उपलब्ध नहीं है", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        personaBar.addView(voiceNoteBtn)
 
         btnModeClassic.setOnClickListener {
             mayaSpiral.classicAvatarMode = true
-            btnModeClassic.setTextColor(Color.parseColor("#22C55E"))
+            btnModeClassic.setTextColor(Color.parseColor("#38BDF8"))
             btnModeGalaxy.setTextColor(Color.parseColor("#64748B"))
         }
         btnModeGalaxy.setOnClickListener {
             mayaSpiral.classicAvatarMode = false
-            btnModeGalaxy.setTextColor(Color.parseColor("#22C55E"))
+            btnModeGalaxy.setTextColor(Color.parseColor("#38BDF8"))
             btnModeClassic.setTextColor(Color.parseColor("#64748B"))
         }
 
@@ -1246,6 +1343,20 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == VOICE_NOTE_REQ && resultCode == RESULT_OK) {
+            val results = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            val spokenText = results?.getOrNull(0) ?: ""
+            if (spokenText.isNotBlank()) {
+                val existing = etPersona.text.toString().trim()
+                val updated = if (existing.isEmpty()) spokenText else "$existing\n$spokenText"
+                etPersona.setText(updated)
+                Toast.makeText(this, "वॉइस नोट स्क्रिप्ट में जुड़ गया!", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         MayaForegroundService.onStateChanged = { syncUIWithService() }
@@ -1269,12 +1380,12 @@ class MainActivity : AppCompatActivity() {
             btnToggleMaya.text = "TERMINATE"
             btnToggleMaya.setTextColor(Color.parseColor("#FCA5A5"))
             btnToggleMaya.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#450A0A"))
-            tvStatus.setTextColor(Color.parseColor("#4ADE80"))
+            tvStatus.setTextColor(Color.parseColor("#38BDF8"))
         } else {
             btnToggleMaya.text = "START AI"
-            btnToggleMaya.setTextColor(Color.parseColor("#4ADE80"))
-            btnToggleMaya.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#052E16"))
-            tvStatus.setTextColor(Color.parseColor("#22C55E"))
+            btnToggleMaya.setTextColor(Color.parseColor("#38BDF8"))
+            btnToggleMaya.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#0F172A"))
+            tvStatus.setTextColor(Color.parseColor("#38BDF8"))
         }
     }
 
@@ -1375,4 +1486,4 @@ class MainActivity : AppCompatActivity() {
     }
 }
 """)
-print("PART 2 GREEN THEME + MALE/FEMALE VOICES UPDATED")
+print("PART 2 FINAL: SMOKY GIRL + CLEAN HINDI + VOICE MOOD + VOICE NOTE ICON UPDATED")
