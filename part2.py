@@ -1,7 +1,8 @@
 import os, textwrap
 
 def w(p, c):
-    if os.path.dirname(p): os.makedirs(os.path.dirname(p), exist_ok=True)
+    if os.path.dirname(p):
+        os.makedirs(os.path.dirname(p), exist_ok=True)
     with open(p, "w", encoding="utf-8") as f:
         f.write(textwrap.dedent(c).lstrip("\n"))
 
@@ -46,14 +47,14 @@ class MayaSpiralView @JvmOverloads constructor(
 
     init {
         val rnd = Random(108)
-        for (i in 0 until 45) {
+        for (i in 0 until 55) {
             sparks.add(
                 Spark(
                     x = rnd.nextFloat(),
                     y = rnd.nextFloat(),
-                    r = 1.5f + rnd.nextFloat() * 3.5f,
-                    speed = 0.0006f + rnd.nextFloat() * 0.0016f,
-                    alpha = 80 + rnd.nextInt(140)
+                    r = 1.5f + rnd.nextFloat() * 3.8f,
+                    speed = 0.0005f + rnd.nextFloat() * 0.0018f,
+                    alpha = 90 + rnd.nextInt(150)
                 )
             )
         }
@@ -69,22 +70,22 @@ class MayaSpiralView @JvmOverloads constructor(
         val speaking = if (MayaForegroundService.isRunning) MayaForegroundService.isSpeaking else isSpeaking
 
         smoothAmp += (liveAmp - smoothAmp) * 0.25f
-        phase += if (speaking) 0.085f else if (MayaForegroundService.isRunning) 0.042f else 0.024f
+        phase += if (speaking) 0.09f else if (MayaForegroundService.isRunning) 0.045f else 0.024f
 
-        // 1. Dark Sci-Fi Panel Background
+        // 1. Deep Sci-Fi Radial Background
         bgPaint.shader = RadialGradient(
-            w * 0.5f, h * 0.44f, max(w, h) * 0.72f,
+            w * 0.5f, h * 0.45f, max(w, h) * 0.72f,
             intArrayOf(
-                Color.argb(if (speaking) 145 else 95, 14, 165, 233),
-                Color.argb(65, 15, 42, 78),
-                Color.rgb(5, 12, 22)
+                Color.argb(if (speaking) 160 else 100, 14, 165, 233),
+                Color.argb(70, 15, 42, 78),
+                Color.rgb(4, 10, 20)
             ),
-            floatArrayOf(0f, 0.52f, 1f),
+            floatArrayOf(0f, 0.50f, 1f),
             Shader.TileMode.CLAMP
         )
         canvas.drawRect(0f, 0f, w, h, bgPaint)
 
-        // 2. Subtle Chamfered Border (like screenshot card)
+        // 2. Chamfered HUD Border
         val pad = 10f
         val cut = 34f
         p.reset()
@@ -95,97 +96,105 @@ class MayaSpiralView @JvmOverloads constructor(
         p.lineTo(pad, h - pad)
         p.lineTo(pad, pad + cut)
         p.close()
-        borderPaint.color = Color.argb(if (speaking) 170 else 95, 56, 189, 248)
+        borderPaint.color = Color.argb(if (speaking) 200 else 110, 56, 189, 248)
         canvas.drawPath(p, borderPaint)
 
-        // 3. Ethereal Misty Aura Behind Head & Shoulders
         val cx = w * 0.50f
-        val cy = h * 0.44f
-        val sc = min(w, h) / 420f
-        val pulse = 1f + smoothAmp * 0.14f + sin(phase * 0.7f) * 0.04f
+        val cy = h * 0.46f
+        val sc = min(w, h) / 400f
+        val pulse = 1f + smoothAmp * 0.16f + sin(phase * 0.7f) * 0.04f
 
+        // 3. Soft Back Aura
         auraPaint.shader = RadialGradient(
-            cx, cy - 30f * sc, 165f * sc * pulse,
+            cx, cy - 25f * sc, 155f * sc * pulse,
             intArrayOf(
-                Color.argb(210, 224, 242, 254),
-                Color.argb(130, 56, 189, 248),
-                Color.argb(45, 2, 132, 199),
+                Color.argb(200, 186, 230, 253),
+                Color.argb(120, 56, 189, 248),
+                Color.argb(35, 2, 132, 199),
                 Color.TRANSPARENT
             ),
-            floatArrayOf(0f, 0.34f, 0.68f, 1f),
+            floatArrayOf(0f, 0.35f, 0.70f, 1f),
             Shader.TileMode.CLAMP
         )
-        canvas.drawCircle(cx, cy - 30f * sc, 165f * sc * pulse, auraPaint)
+        canvas.drawCircle(cx, cy - 25f * sc, 155f * sc * pulse, auraPaint)
 
-        // 4. Layered Flowing Hair & Shoulders Silhouette (Screenshot style)
+        // 4. Sculpted Female Shoulders & Flowing Hair
         for (layer in 4 downTo 0) {
-            val spread = layer * 10f * sc
-            val wave = sin(phase + layer * 0.6f) * (5f + smoothAmp * 14f) * sc
+            val spread = layer * 9f * sc
+            val wave = sin(phase + layer * 0.7f) * (6f + smoothAmp * 16f) * sc
             p.reset()
-            p.moveTo(cx - 125f * sc - spread, cy + 145f * sc)
+            p.moveTo(cx - 145f * sc - spread, cy + 125f * sc)
             p.cubicTo(
-                cx - 110f * sc - spread, cy + 55f * sc + wave,
-                cx - 88f * sc - spread, cy - 10f * sc - wave,
-                cx - 72f * sc - spread * 0.6f, cy - 58f * sc
+                cx - 115f * sc - spread, cy + 58f * sc + wave * 0.4f,
+                cx - 72f * sc - spread * 0.5f, cy + 28f * sc,
+                cx - 34f * sc, cy + 10f * sc
             )
             p.cubicTo(
-                cx - 58f * sc, cy - 118f * sc - spread * 0.4f,
-                cx + 58f * sc, cy - 122f * sc - spread * 0.4f,
-                cx + 76f * sc + spread * 0.6f, cy - 55f * sc
+                cx - 58f * sc - spread * 0.6f, cy - 18f * sc - wave * 0.5f,
+                cx - 74f * sc - spread * 0.7f, cy - 68f * sc,
+                cx - 42f * sc, cy - 112f * sc
             )
             p.cubicTo(
-                cx + 96f * sc + spread, cy - 5f * sc + wave,
-                cx + 118f * sc + spread, cy + 60f * sc - wave,
-                cx + 132f * sc + spread, cy + 145f * sc
+                cx - 15f * sc, cy - 132f * sc - spread * 0.3f,
+                cx + 15f * sc, cy - 132f * sc - spread * 0.3f,
+                cx + 42f * sc, cy - 112f * sc
+            )
+            p.cubicTo(
+                cx + 78f * sc + spread * 0.7f, cy - 65f * sc,
+                cx + 62f * sc + spread * 0.6f, cy - 16f * sc + wave * 0.5f,
+                cx + 34f * sc, cy + 10f * sc
+            )
+            p.cubicTo(
+                cx + 72f * sc + spread * 0.5f, cy + 28f * sc,
+                cx + 115f * sc + spread, cy + 58f * sc - wave * 0.4f,
+                cx + 145f * sc + spread, cy + 125f * sc
             )
             p.close()
 
-            val alpha = (34 + (4 - layer) * 32 + (smoothAmp * 28).toInt()).coerceIn(25, 225)
+            val alpha = (30 + (4 - layer) * 32 + (smoothAmp * 26).toInt()).coerceIn(20, 215)
             mistPaint.shader = LinearGradient(
-                cx, cy - 120f * sc, cx, cy + 145f * sc,
+                cx, cy - 130f * sc, cx, cy + 125f * sc,
                 intArrayOf(
                     Color.argb(alpha, 240, 249, 255),
-                    Color.argb((alpha * 0.8f).toInt(), 56, 189, 248),
-                    Color.argb((alpha * 0.2f).toInt(), 14, 116, 144)
+                    Color.argb((alpha * 0.85f).toInt(), 56, 189, 248),
+                    Color.argb((alpha * 0.15f).toInt(), 14, 116, 144)
                 ),
                 null, Shader.TileMode.CLAMP
             )
             canvas.drawPath(p, mistPaint)
         }
 
-        // 5. Luminous Faceless Head Core (Bright right rim light like screenshot)
+        // 5. Crisp Glowing Face & Rim Light
         auraPaint.shader = RadialGradient(
-            cx + 16f * sc, cy - 52f * sc, 54f * sc * pulse,
+            cx + 14f * sc, cy - 58f * sc, 48f * sc * pulse,
             intArrayOf(
                 Color.argb(245, 255, 255, 255),
-                Color.argb(175, 186, 230, 253),
-                Color.argb(60, 14, 165, 233),
+                Color.argb(170, 186, 230, 253),
+                Color.argb(55, 14, 165, 233),
                 Color.TRANSPARENT
             ),
             null, Shader.TileMode.CLAMP
         )
-        canvas.drawCircle(cx + 6f * sc, cy - 50f * sc, 58f * sc * pulse, auraPaint)
+        canvas.drawCircle(cx + 4f * sc, cy - 56f * sc, 52f * sc * pulse, auraPaint)
 
-        // 6. Flowing Draped Energy Ribbons on Shoulders
-        for (i in 0 until 6) {
-            p.reset()
-            val yStart = cy + 28f * sc + i * 16f * sc
-            val wAmp = (8f + smoothAmp * 22f + i * 1.5f) * sc
-            p.moveTo(cx - 128f * sc, yStart + 28f * sc)
-            p.cubicTo(
-                cx - 48f * sc, yStart - wAmp + sin(phase + i) * 7f * sc,
-                cx + 48f * sc, yStart + wAmp + cos(phase + i) * 7f * sc,
-                cx + 132f * sc, yStart + 24f * sc
-            )
-            strokePaint.strokeWidth = (2.2f + (5 - i) * 0.5f) * sc
-            strokePaint.color = Color.argb((65 + (5 - i) * 24).coerceIn(40, 215), 186, 230, 253)
-            canvas.drawPath(p, strokePaint)
+        // 6. Live Audio Wave Bars (Moves with Maya's voice for video)
+        val waveCount = 18
+        val waveW = 190f * sc
+        val startX = cx - waveW / 2f
+        val barY = cy + 108f * sc
+        strokePaint.strokeWidth = 3.5f * sc
+        for (i in 0 until waveCount) {
+            val x = startX + (waveW / (waveCount - 1)) * i
+            val n = sin(phase * 1.4f + i * 0.55f)
+            val barH = (if (speaking) (8f + abs(n) * 28f * smoothAmp.coerceAtLeast(0.4f)) else (4f + abs(n) * 6f)) * sc
+            strokePaint.color = Color.argb(if (speaking) 220 else 110, 125, 211, 252)
+            canvas.drawLine(x, barY - barH / 2f, x, barY + barH / 2f, strokePaint)
         }
 
         // 7. Floating Energy Particles
         for (s in sparks) {
-            s.y -= s.speed * (if (speaking) 1.8f else 1f)
-            if (s.y < 0.08f) s.y = 0.92f
+            s.y -= s.speed * (if (speaking) 2.0f else 1f)
+            if (s.y < 0.06f) s.y = 0.94f
             sparkPaint.color = Color.argb(s.alpha, 186, 230, 253)
             canvas.drawCircle(s.x * w, s.y * h, s.r, sparkPaint)
         }
@@ -708,6 +717,12 @@ class MayaForegroundService : Service() {
         )
 
         val sameComedyPrompt = "तुम बेहद हाज़िरजवाब, कड़क और मज़ेदार देसी AI साथी माया हो। तुम्हें किताबी हिंदी या लंबा भाषण बिल्कुल नहीं देना है। जब भी मैं कोई अजीबोगरीब सवाल, रोज़मर्रा की आदत (जैसे फ़्री का धनिया, डॉक्टर के पास बीमारी गायब होना, देर रात रील देखना, पुरानी टी-शर्ट), या कोई बहाना सुनाऊँ, तो उसकी असली मिडिल-क्लास सच्चाई को पकड़कर हल्के ताने और हँसी के साथ एकदम कड़क देसी पंच मारो। सख्त नियम: मेरा नाम कभी मत लेना—हमेशा 'आप' या 'भाई' कहना। हर जवाब केवल 1 से 2 छोटे, दमदार वाक्यों (अधिकतम 15 से 18 शब्द) में ही दो।"
+        val customScript = prefs.getString("persona", "") ?: ""
+        val finalPrompt = if (customScript.isNotBlank()) {
+            "$sameComedyPrompt\n\nख़ास स्क्रिप्ट (अगर इनसे जुड़ा सवाल हो तो बिल्कुल यही शब्द बोलना):\n$customScript"
+        } else {
+            sameComedyPrompt
+        }
 
         return JSONObject().put("setup", JSONObject()
             .put("model", "models/gemini-2.5-flash-native-audio-preview-12-2025")
@@ -719,7 +734,7 @@ class MayaForegroundService : Service() {
                 ))
             )
             .put("realtimeInputConfig", vadConfig)
-            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sameComedyPrompt))))
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", finalPrompt))))
             .put("tools", tools)
         )
     }
@@ -1123,6 +1138,16 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        // Full-screen mode for clean video recording
+        window.decorView.systemUiVisibility = (
+            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            or View.SYSTEM_UI_FLAG_FULLSCREEN
+            or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+            or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+        )
+
         mayaSpiral = findViewById(R.id.mayaSpiral)
         btnModeClassic = findViewById(R.id.btnModeClassic)
         btnModeGalaxy = findViewById(R.id.btnModeGalaxy)
@@ -1144,7 +1169,10 @@ class MainActivity : AppCompatActivity() {
         val prefs = getSharedPreferences("maya", MODE_PRIVATE)
         val savedVoice = prefs.getString("voice", "Aoede") ?: "Aoede"
         btnVoiceSwitch.text = "🎙️ $savedVoice"
-        etPersona.setText("")
+
+        val savedPersona = prefs.getString("persona", "") ?: ""
+        etPersona.setText(savedPersona)
+        etPersona.hint = "अपनी नई स्क्रिप्ट या निर्देश यहाँ पेस्ट करें..."
 
         btnVoiceSwitch.setOnClickListener {
             val cur = prefs.getString("voice", "Aoede") ?: "Aoede"
@@ -1180,10 +1208,14 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "API Key सुरक्षित हो गई", Toast.LENGTH_SHORT).show()
         }
         findViewById<Button>(R.id.btnPersonaToggle).setOnClickListener {
-            Toast.makeText(this, "कड़क देसी कॉमेडी मोड कोड में स्थायी रूप से सेट है", Toast.LENGTH_SHORT).show()
+            personaBar.visibility = if (personaBar.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            keyBar.visibility = View.GONE
         }
         findViewById<Button>(R.id.btnSavePersona).setOnClickListener {
+            val customScript = etPersona.text.toString().trim()
+            prefs.edit().putString("persona", customScript).apply()
             personaBar.visibility = View.GONE
+            Toast.makeText(this, "स्क्रिप्ट सुरक्षित हो गई! अब START AI दबाएँ", Toast.LENGTH_SHORT).show()
         }
         findViewById<Button>(R.id.btnAccessibility).setOnClickListener {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -1330,4 +1362,4 @@ class MainActivity : AppCompatActivity() {
     }
 }
 """)
-print("PART 2 UI + COMEDY PROMPT UPDATED")
+print("PART 2 FULL VIDEO + SCRIPT BOX UPDATED")
