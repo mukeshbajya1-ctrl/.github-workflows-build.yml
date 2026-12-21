@@ -72,20 +72,20 @@ class MayaSpiralView @JvmOverloads constructor(
         smoothAmp += (liveAmp - smoothAmp) * 0.25f
         phase += if (speaking) 0.09f else if (MayaForegroundService.isRunning) 0.045f else 0.024f
 
-        // 1. Deep Sci-Fi Radial Background
+        // 1. Deep Sci-Fi Radial Background (GREEN THEME)
         bgPaint.shader = RadialGradient(
             w * 0.5f, h * 0.45f, max(w, h) * 0.72f,
             intArrayOf(
-                Color.argb(if (speaking) 160 else 100, 14, 165, 233),
-                Color.argb(70, 15, 42, 78),
-                Color.rgb(4, 10, 20)
+                Color.argb(if (speaking) 160 else 100, 16, 185, 129),
+                Color.argb(70, 6, 78, 59),
+                Color.rgb(4, 15, 10)
             ),
             floatArrayOf(0f, 0.50f, 1f),
             Shader.TileMode.CLAMP
         )
         canvas.drawRect(0f, 0f, w, h, bgPaint)
 
-        // 2. Chamfered HUD Border
+        // 2. Chamfered HUD Border (GREEN)
         val pad = 10f
         val cut = 34f
         p.reset()
@@ -96,7 +96,7 @@ class MayaSpiralView @JvmOverloads constructor(
         p.lineTo(pad, h - pad)
         p.lineTo(pad, pad + cut)
         p.close()
-        borderPaint.color = Color.argb(if (speaking) 200 else 110, 56, 189, 248)
+        borderPaint.color = Color.argb(if (speaking) 210 else 120, 74, 222, 128)
         canvas.drawPath(p, borderPaint)
 
         val cx = w * 0.50f
@@ -104,13 +104,13 @@ class MayaSpiralView @JvmOverloads constructor(
         val sc = min(w, h) / 400f
         val pulse = 1f + smoothAmp * 0.16f + sin(phase * 0.7f) * 0.04f
 
-        // 3. Soft Back Aura
+        // 3. Soft Back Aura (GREEN)
         auraPaint.shader = RadialGradient(
             cx, cy - 25f * sc, 155f * sc * pulse,
             intArrayOf(
-                Color.argb(200, 186, 230, 253),
-                Color.argb(120, 56, 189, 248),
-                Color.argb(35, 2, 132, 199),
+                Color.argb(200, 187, 247, 208),
+                Color.argb(120, 34, 197, 94),
+                Color.argb(35, 21, 128, 61),
                 Color.TRANSPARENT
             ),
             floatArrayOf(0f, 0.35f, 0.70f, 1f),
@@ -118,7 +118,7 @@ class MayaSpiralView @JvmOverloads constructor(
         )
         canvas.drawCircle(cx, cy - 25f * sc, 155f * sc * pulse, auraPaint)
 
-        // 4. Sculpted Female Shoulders & Flowing Hair
+        // 4. Sculpted Shoulders & Flowing Mist (GREEN)
         for (layer in 4 downTo 0) {
             val spread = layer * 9f * sc
             val wave = sin(phase + layer * 0.7f) * (6f + smoothAmp * 16f) * sc
@@ -155,22 +155,22 @@ class MayaSpiralView @JvmOverloads constructor(
             mistPaint.shader = LinearGradient(
                 cx, cy - 130f * sc, cx, cy + 125f * sc,
                 intArrayOf(
-                    Color.argb(alpha, 240, 249, 255),
-                    Color.argb((alpha * 0.85f).toInt(), 56, 189, 248),
-                    Color.argb((alpha * 0.15f).toInt(), 14, 116, 144)
+                    Color.argb(alpha, 240, 253, 244),
+                    Color.argb((alpha * 0.85f).toInt(), 34, 197, 94),
+                    Color.argb((alpha * 0.15f).toInt(), 21, 128, 61)
                 ),
                 null, Shader.TileMode.CLAMP
             )
             canvas.drawPath(p, mistPaint)
         }
 
-        // 5. Crisp Glowing Face & Rim Light
+        // 5. Crisp Glowing Face & Rim Light (GREEN)
         auraPaint.shader = RadialGradient(
             cx + 14f * sc, cy - 58f * sc, 48f * sc * pulse,
             intArrayOf(
                 Color.argb(245, 255, 255, 255),
-                Color.argb(170, 186, 230, 253),
-                Color.argb(55, 14, 165, 233),
+                Color.argb(170, 187, 247, 208),
+                Color.argb(55, 22, 163, 74),
                 Color.TRANSPARENT
             ),
             null, Shader.TileMode.CLAMP
@@ -187,7 +187,7 @@ class MayaSpiralView @JvmOverloads constructor(
             val x = startX + (waveW / (waveCount - 1)) * i
             val n = sin(phase * 1.4f + i * 0.55f)
             val barH = (if (speaking) (8f + abs(n) * 28f * smoothAmp.coerceAtLeast(0.4f)) else (4f + abs(n) * 6f)) * sc
-            strokePaint.color = Color.argb(if (speaking) 220 else 110, 125, 211, 252)
+            strokePaint.color = Color.argb(if (speaking) 225 else 115, 134, 239, 172)
             canvas.drawLine(x, barY - barH / 2f, x, barY + barH / 2f, strokePaint)
         }
 
@@ -195,7 +195,7 @@ class MayaSpiralView @JvmOverloads constructor(
         for (s in sparks) {
             s.y -= s.speed * (if (speaking) 2.0f else 1f)
             if (s.y < 0.06f) s.y = 0.94f
-            sparkPaint.color = Color.argb(s.alpha, 186, 230, 253)
+            sparkPaint.color = Color.argb(s.alpha, 187, 247, 208)
             canvas.drawCircle(s.x * w, s.y * h, s.r, sparkPaint)
         }
 
@@ -1132,7 +1132,18 @@ class MainActivity : AppCompatActivity() {
     private var cameraOn = false
     private var useFrontCam = true
     private var cameraProvider: ProcessCameraProvider? = null
-    private val voices = listOf("Aoede", "Kore", "Zephyr")
+
+    // Male aur Female dono आवाज़ें (Gemini Live Native Voices)
+    private val voices = listOf("Aoede", "Kore", "Zephyr", "Charon", "Fenrir", "Puck", "Orus")
+    private val voiceLabels = mapOf(
+        "Aoede" to "Aoede (महिला)",
+        "Kore" to "Kore (महिला - गंभीर)",
+        "Zephyr" to "Zephyr (महिला - साफ़)",
+        "Charon" to "Charon (पुरुष - भारी)",
+        "Fenrir" to "Fenrir (पुरुष - दमदार)",
+        "Puck" to "Puck (पुरुष - नॉर्मल)",
+        "Orus" to "Orus (पुरुष - सस्पेंस)"
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -1168,7 +1179,7 @@ class MainActivity : AppCompatActivity() {
 
         val prefs = getSharedPreferences("maya", MODE_PRIVATE)
         val savedVoice = prefs.getString("voice", "Aoede") ?: "Aoede"
-        btnVoiceSwitch.text = "🎙️ $savedVoice"
+        btnVoiceSwitch.text = "🎙️ ${voiceLabels[savedVoice] ?: savedVoice}"
 
         val savedPersona = prefs.getString("persona", "") ?: ""
         etPersona.setText(savedPersona)
@@ -1176,20 +1187,22 @@ class MainActivity : AppCompatActivity() {
 
         btnVoiceSwitch.setOnClickListener {
             val cur = prefs.getString("voice", "Aoede") ?: "Aoede"
-            val next = voices[(voices.indexOf(cur) + 1) % voices.size]
+            val idx = voices.indexOf(cur).takeIf { it >= 0 } ?: 0
+            val next = voices[(idx + 1) % voices.size]
             prefs.edit().putString("voice", next).apply()
-            btnVoiceSwitch.text = "🎙️ $next"
-            Toast.makeText(this, "आवाज़ बदली गई: $next (अगली बार स्टार्ट पर लागू होगी)", Toast.LENGTH_SHORT).show()
+            val label = voiceLabels[next] ?: next
+            btnVoiceSwitch.text = "🎙️ $label"
+            Toast.makeText(this, "आवाज़ बदली गई: $label (अगली बार START AI पर लागू होगी)", Toast.LENGTH_SHORT).show()
         }
 
         btnModeClassic.setOnClickListener {
             mayaSpiral.classicAvatarMode = true
-            btnModeClassic.setTextColor(Color.parseColor("#38BDF8"))
+            btnModeClassic.setTextColor(Color.parseColor("#22C55E"))
             btnModeGalaxy.setTextColor(Color.parseColor("#64748B"))
         }
         btnModeGalaxy.setOnClickListener {
             mayaSpiral.classicAvatarMode = false
-            btnModeGalaxy.setTextColor(Color.parseColor("#38BDF8"))
+            btnModeGalaxy.setTextColor(Color.parseColor("#22C55E"))
             btnModeClassic.setTextColor(Color.parseColor("#64748B"))
         }
 
@@ -1256,12 +1269,12 @@ class MainActivity : AppCompatActivity() {
             btnToggleMaya.text = "TERMINATE"
             btnToggleMaya.setTextColor(Color.parseColor("#FCA5A5"))
             btnToggleMaya.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#450A0A"))
-            tvStatus.setTextColor(Color.parseColor("#38BDF8"))
+            tvStatus.setTextColor(Color.parseColor("#4ADE80"))
         } else {
             btnToggleMaya.text = "START AI"
-            btnToggleMaya.setTextColor(Color.parseColor("#38BDF8"))
-            btnToggleMaya.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#0F172A"))
-            tvStatus.setTextColor(Color.parseColor("#38BDF8"))
+            btnToggleMaya.setTextColor(Color.parseColor("#4ADE80"))
+            btnToggleMaya.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#052E16"))
+            tvStatus.setTextColor(Color.parseColor("#22C55E"))
         }
     }
 
@@ -1362,4 +1375,4 @@ class MainActivity : AppCompatActivity() {
     }
 }
 """)
-print("PART 2 FULL VIDEO + SCRIPT BOX UPDATED")
+print("PART 2 GREEN THEME + MALE/FEMALE VOICES UPDATED")
