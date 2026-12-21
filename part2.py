@@ -165,7 +165,7 @@ class MayaSpiralView @JvmOverloads constructor(
             canvas.drawPath(p, glowStroke)
         }
 
-        // 5. Smoky Face Center (dark inside with bright glowing right cheek/rim)
+        // 5. Smoky Face Center
         mistPaint.maskFilter = BlurMaskFilter(18f * sc, BlurMaskFilter.Blur.NORMAL)
         mistPaint.shader = RadialGradient(
             cx + 12f * sc, cy - 52f * sc, 54f * sc * pulse,
@@ -767,13 +767,7 @@ class MayaForegroundService : Service() {
             else -> "तुम्हारे बोलने का लहज़ा साफ़, शांत और स्वाभाविक होना चाहिए।"
         }
 
-        val cleanHindiPrompt = """
-            तुम माया हो—एक समझदार और प्रभावशाली हिंदी AI साथी।
-            तुम्हें हमेशा केवल शुद्ध, साफ़ और बोलचाल की स्वाभाविक हिंदी में ही बात करनी है।
-            किसी भी तरह की देसी भाषा, ताने, मज़ाकिया पंच या गाली-गलौज का बिल्कुल इस्तेमाल मत करो।
-            $moodInstruction
-            हर जवाब छोटा, असरदार और सटीक रखो (अधिकतम 1 से 2 वाक्य)। हमेशा सम्मान के साथ 'आप' कहकर बात करो।
-        """.trimIndent()
+        val cleanHindiPrompt = "तुम माया हो, एक समझदार और प्रभावशाली हिंदी AI साथी। तुम्हें हमेशा केवल शुद्ध, साफ़ और बोलचाल की स्वाभाविक हिंदी में ही बात करनी है। किसी भी तरह की देसी भाषा, ताने, मज़ाकिया पंच या गाली-गलौज का बिल्कुल इस्तेमाल मत करो। $moodInstruction हर जवाब छोटा, असरदार और सटीक रखो (अधिकतम 1 से 2 वाक्य)। हमेशा सम्मान के साथ 'आप' कहकर बात करो।"
 
         val customScript = prefs.getString("persona", "") ?: ""
         val finalPrompt = if (customScript.isNotBlank()) {
@@ -1245,7 +1239,6 @@ class MainActivity : AppCompatActivity() {
         etPersona.setText(savedPersona)
         etPersona.hint = "अपनी नई स्क्रिप्ट या वॉइस नोट निर्देश यहाँ लिखें..."
 
-        // एक ही टैप में आवाज़ (Male/Female) बदलें; लंबे प्रेस पर मूड (सस्पेंस/रोमांटिक/नॉर्मल) बदलें
         btnVoiceSwitch.setOnClickListener {
             val cur = prefs.getString("voice", "Aoede") ?: "Aoede"
             val idx = voices.indexOf(cur).takeIf { it >= 0 } ?: 0
@@ -1268,7 +1261,6 @@ class MainActivity : AppCompatActivity() {
             true
         }
 
-        // स्क्रिप्ट बॉक्स के बगल में ही वॉइस नोट आइकॉन (डायरेक्ट कोड से जोड़ा गया ताकि XML बिना बदले चले)
         val voiceNoteBtn = Button(this).apply {
             text = "🎤"
             setTextColor(Color.parseColor("#38BDF8"))
@@ -1486,4 +1478,4 @@ class MainActivity : AppCompatActivity() {
     }
 }
 """)
-print("PART 2 FINAL: SMOKY GIRL + CLEAN HINDI + VOICE MOOD + VOICE NOTE ICON UPDATED")
+print("PART 2 FINAL BUILD-READY UPDATED")
