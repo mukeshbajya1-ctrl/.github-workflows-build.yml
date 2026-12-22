@@ -955,7 +955,8 @@ class MayaForegroundService : Service() {
 
                 client.newCall(req).execute().use { res ->
                     if (!res.isSuccessful) {
-                        statusText = "● ElevenLabs err (${res.code})"
+                        val errBody = res.body?.string()?.take(60) ?: ""
+                        statusText = "● 11L err ${res.code}: $errBody"
                         notifyUI()
                         return@use
                     }
@@ -964,6 +965,8 @@ class MayaForegroundService : Service() {
                     isSpeaking = true
                     statusText = "● speaking (ElevenLabs)"
                     notifyUI()
+
+                    try { audioTrack?.play() } catch (_: Exception) {}
 
                     var read = 0
                     while (isActive && isRunning && stream.read(buf).also { read = it } != -1) {
@@ -976,11 +979,15 @@ class MayaForegroundService : Service() {
                         currentAmp = ((sum / (read / 2).coerceAtLeast(1)) / 5500f).coerceIn(0.35f, 1.0f)
                     }
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                statusText = "● 11L ex: ${e.message?.take(40)}"
+                notifyUI()
             } finally {
                 isSpeaking = false
                 currentAmp = 0.06f
-                statusText = if (useElevenLabs) "● maya (ElevenLabs)" else "● maya is listening"
+                if (!statusText.startsWith("● 11L")) {
+                    statusText = if (useElevenLabs) "● maya (ElevenLabs)" else "● maya is listening"
+                }
                 notifyUI()
             }
         }
@@ -1205,7 +1212,7 @@ class MayaForegroundService : Service() {
                         lastActivityTime = System.currentTimeMillis()
                         lastUserSpeechTime = lastActivityTime
                         loudFrames++
-                        if (isSpeaking && loudFrames >= 3) {
+                        if (isSpeaking && !useElevenLabs && loudFrames >= 3) {
                             stopPlaybackImmediately()
                         }
                         if (!isSpeaking) {
@@ -1608,4 +1615,4 @@ class MainActivity : AppCompatActivity() {
     }
 }
 """)
-print("PART 2 FINAL BUILD-READY WITH OUTPUT AUDIO TRANSCRIPTION")
+print("PART 2 FINAL WITH ELEVENLABS ERROR REPORTING & NO SELF-INTERRUPT")
