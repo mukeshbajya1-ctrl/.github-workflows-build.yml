@@ -801,8 +801,14 @@ class MayaForegroundService : Service() {
                 ))
         }
 
+        val modelName = if (useElevenLabs) {
+            "models/gemini-2.0-flash-exp"
+        } else {
+            "models/gemini-2.5-flash-native-audio-preview-12-2025"
+        }
+
         return JSONObject().put("setup", JSONObject()
-            .put("model", "models/gemini-2.5-flash-native-audio-preview-12-2025")
+            .put("model", modelName)
             .put("generationConfig", genConfig)
             .put("realtimeInputConfig", vadConfig)
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", finalPrompt))))
@@ -1597,4 +1603,4 @@ class MainActivity : AppCompatActivity() {
     }
 }
 """)
-print("PART 2 FINAL BUILD-READY WITH ELEVENLABS UPDATED")
+print("PART 2 FINAL BUILD-READY WITH ELEVENLABS MODEL FIX")
