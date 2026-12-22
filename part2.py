@@ -361,6 +361,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.*
 import okhttp3.*
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
@@ -404,6 +406,7 @@ class MayaForegroundService : Service() {
     private var aec: AcousticEchoCanceler? = null
     private var ns: NoiseSuppressor? = null
     private var micJob: Job? = null
+    private var ttsJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
     private var setupDone = false
@@ -411,6 +414,8 @@ class MayaForegroundService : Service() {
     private var lastActivityTime = 0L
     private var lastUserSpeechTime = 0L
     private var usingHeadset = false
+    private var useElevenLabs = false
+    private val replyBuffer = StringBuilder()
     private val phoneCache = HashMap<String, String>()
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -429,7 +434,8 @@ class MayaForegroundService : Service() {
             return START_NOT_STICKY
         }
 
-        val apiKey = getSharedPreferences("maya", MODE_PRIVATE).getString("key", "") ?: ""
+        val prefs = getSharedPreferences("maya", MODE_PRIVATE)
+        val apiKey = prefs.getString("key", "") ?: ""
         if (apiKey.isBlank()) {
             stopSelf()
             return START_NOT_STICKY
@@ -529,12 +535,16 @@ class MayaForegroundService : Service() {
     }
 
     private fun startLiveSession(apiKey: String) {
+        val prefs = getSharedPreferences("maya", MODE_PRIVATE)
+        val elevenKey = prefs.getString("eleven_key", "") ?: ""
+        useElevenLabs = elevenKey.isNotBlank()
+
         isRunning = true
         setupDone = false
         lastActivityTime = System.currentTimeMillis()
         lastUserSpeechTime = 0L
         currentAmp = 0.35f
-        statusText = "● connecting..."
+        statusText = if (useElevenLabs) "● connecting (ElevenLabs)..." else "● connecting..."
         subtitleText = "कनेक्ट हो रही हूँ..."
         notifyUI()
 
@@ -567,6 +577,8 @@ class MayaForegroundService : Service() {
         isSpeaking = false
         currentAmp = 0f
         micJob?.cancel()
+        ttsJob?.cancel()
+        replyBuffer.clear()
         try { webSocket?.close(1000, "Stopped") } catch (_: Exception) {}
         webSocket = null
         try { aec?.release(); ns?.release() } catch (_: Exception) {}
@@ -776,15 +788,22 @@ class MayaForegroundService : Service() {
             cleanHindiPrompt
         }
 
-        return JSONObject().put("setup", JSONObject()
-            .put("model", "models/gemini-2.5-flash-native-audio-preview-12-2025")
-            .put("generationConfig", JSONObject()
+        val genConfig = if (useElevenLabs) {
+            JSONObject()
+                .put("responseModalities", JSONArray().put("TEXT"))
+                .put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+        } else {
+            JSONObject()
                 .put("responseModalities", JSONArray().put("AUDIO"))
                 .put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
                 .put("speechConfig", JSONObject().put("voiceConfig", JSONObject()
                     .put("prebuiltVoiceConfig", JSONObject().put("voiceName", selectedVoice))
                 ))
-            )
+        }
+
+        return JSONObject().put("setup", JSONObject()
+            .put("model", "models/gemini-2.5-flash-native-audio-preview-12-2025")
+            .put("generationConfig", genConfig)
             .put("realtimeInputConfig", vadConfig)
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", finalPrompt))))
             .put("tools", tools)
@@ -798,7 +817,7 @@ class MayaForegroundService : Service() {
             if (obj.has("setupComplete")) {
                 setupDone = true
                 lastActivityTime = System.currentTimeMillis()
-                statusText = if (usingHeadset) "● earbuds connected" else "● maya is listening"
+                statusText = if (useElevenLabs) "● maya (ElevenLabs)" else if (usingHeadset) "● earbuds connected" else "● maya is listening"
                 subtitleText = "सुन रही हूँ... बोलिए।"
                 updateNotification("सुन रही हूँ — बोलिए")
                 notifyUI()
@@ -817,7 +836,7 @@ class MayaForegroundService : Service() {
                     if (parts != null) {
                         for (i in 0 until parts.length()) {
                             val p = parts.getJSONObject(i)
-                            if (p.has("inlineData")) {
+                            if (!useElevenLabs && p.has("inlineData")) {
                                 val b64 = p.getJSONObject("inlineData").optString("data", "")
                                 if (b64.isNotEmpty()) {
                                     val pcm = Base64.decode(b64, Base64.NO_WRAP)
@@ -839,7 +858,12 @@ class MayaForegroundService : Service() {
                             if (p.has("text")) {
                                 val t = p.getString("text").trim()
                                 if (t.isNotEmpty()) {
-                                    subtitleText = t
+                                    if (useElevenLabs) {
+                                        replyBuffer.append(t).append(" ")
+                                        subtitleText = replyBuffer.toString().trim()
+                                    } else {
+                                        subtitleText = t
+                                    }
                                     notifyUI()
                                 }
                             }
@@ -847,10 +871,23 @@ class MayaForegroundService : Service() {
                     }
                 }
                 if (sc.optBoolean("turnComplete", false)) {
-                    isSpeaking = false
-                    currentAmp = 0.06f
-                    statusText = "● maya is listening"
-                    notifyUI()
+                    if (useElevenLabs) {
+                        val finalReply = replyBuffer.toString().trim()
+                        replyBuffer.clear()
+                        if (finalReply.isNotEmpty()) {
+                            speakWithElevenLabs(finalReply)
+                        } else {
+                            isSpeaking = false
+                            currentAmp = 0.06f
+                            statusText = "● maya (ElevenLabs)"
+                            notifyUI()
+                        }
+                    } else {
+                        isSpeaking = false
+                        currentAmp = 0.06f
+                        statusText = "● maya is listening"
+                        notifyUI()
+                    }
                 }
             }
 
@@ -877,15 +914,78 @@ class MayaForegroundService : Service() {
         } catch (_: Exception) {}
     }
 
+    private fun speakWithElevenLabs(text: String) {
+        val prefs = getSharedPreferences("maya", MODE_PRIVATE)
+        val elevenApiKey = prefs.getString("eleven_key", "") ?: ""
+        val voiceId = (prefs.getString("voice_id", "LfQ3pGxnwOiKjnQKdwts") ?: "LfQ3pGxnwOiKjnQKdwts")
+            .ifBlank { "LfQ3pGxnwOiKjnQKdwts" }
+
+        if (elevenApiKey.isBlank()) return
+
+        ttsJob?.cancel()
+        ttsJob = CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val url = "https://api.elevenlabs.io/v1/text-to-speech/$voiceId/stream?output_format=pcm_24000"
+                val bodyJson = JSONObject()
+                    .put("text", text)
+                    .put("model_id", "eleven_multilingual_v2")
+                    .put("voice_settings", JSONObject()
+                        .put("stability", 0.5)
+                        .put("similarity_boost", 0.75)
+                    )
+
+                val reqBody = bodyJson.toString().toRequestBody("application/json".toMediaType())
+                val req = Request.Builder()
+                    .url(url)
+                    .addHeader("xi-api-key", elevenApiKey)
+                    .addHeader("Content-Type", "application/json")
+                    .post(reqBody)
+                    .build()
+
+                client.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) {
+                        statusText = "● ElevenLabs err (${res.code})"
+                        notifyUI()
+                        return@use
+                    }
+                    val stream = res.body?.byteStream() ?: return@use
+                    val buf = ByteArray(4096)
+                    isSpeaking = true
+                    statusText = "● speaking (ElevenLabs)"
+                    notifyUI()
+
+                    var read: Int
+                    while (isActive && isRunning && stream.read(buf).also { read = it } != -1) {
+                        audioTrack?.write(buf, 0, read)
+                        var sum = 0
+                        for (j in 0 until read - 1 step 2) {
+                            val s = (buf[j + 1].toInt() shl 8) or (buf[j].toInt() and 0xFF)
+                            sum += abs(s)
+                        }
+                        currentAmp = ((sum / (read / 2).coerceAtLeast(1)) / 5500f).coerceIn(0.35f, 1.0f)
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                isSpeaking = false
+                currentAmp = 0.06f
+                statusText = if (useElevenLabs) "● maya (ElevenLabs)" else "● maya is listening"
+                notifyUI()
+            }
+        }
+    }
+
     private fun stopPlaybackImmediately() {
         isSpeaking = false
         currentAmp = 0.08f
+        ttsJob?.cancel()
+        replyBuffer.clear()
         try {
             audioTrack?.pause()
             audioTrack?.flush()
             audioTrack?.play()
         } catch (_: Exception) {}
-        statusText = "● maya is listening"
+        statusText = if (useElevenLabs) "● maya (ElevenLabs)" else "● maya is listening"
         notifyUI()
     }
 
@@ -1171,6 +1271,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnVoiceSwitch: TextView
     private lateinit var keyBar: LinearLayout
     private lateinit var etApiKey: EditText
+    private lateinit var etElevenKey: EditText
+    private lateinit var etVoiceId: EditText
     private lateinit var personaBar: LinearLayout
     private lateinit var etPersona: EditText
     private lateinit var cameraCard: FrameLayout
@@ -1218,6 +1320,8 @@ class MainActivity : AppCompatActivity() {
         btnVoiceSwitch = findViewById(R.id.btnVoiceSwitch)
         keyBar = findViewById(R.id.keyBar)
         etApiKey = findViewById(R.id.etApiKey)
+        etElevenKey = findViewById(R.id.etElevenKey)
+        etVoiceId = findViewById(R.id.etVoiceId)
         personaBar = findViewById(R.id.personaBar)
         etPersona = findViewById(R.id.etPersona)
         cameraCard = findViewById(R.id.cameraCard)
@@ -1227,8 +1331,6 @@ class MainActivity : AppCompatActivity() {
         tvStatus = findViewById(R.id.tvStatus)
         btnToggleMaya = findViewById(R.id.btnToggleMaya)
         btnCamera = findViewById(R.id.btnCamera)
-
-        etApiKey.hint = "Gemini API Key यहाँ डालें"
 
         val prefs = getSharedPreferences("maya", MODE_PRIVATE)
         val savedVoice = prefs.getString("voice", "Aoede") ?: "Aoede"
@@ -1296,7 +1398,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         val savedKey = prefs.getString("key", "") ?: ""
+        val savedElevenKey = prefs.getString("eleven_key", "") ?: ""
+        val savedVoiceId = prefs.getString("voice_id", "LfQ3pGxnwOiKjnQKdwts") ?: "LfQ3pGxnwOiKjnQKdwts"
         etApiKey.setText(savedKey)
+        etElevenKey.setText(savedElevenKey)
+        etVoiceId.setText(savedVoiceId)
         if (savedKey.isNotBlank()) keyBar.visibility = View.GONE
 
         findViewById<Button>(R.id.btnKeyToggle).setOnClickListener {
@@ -1305,9 +1411,16 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<Button>(R.id.btnSaveKey).setOnClickListener {
             val k = etApiKey.text.toString().trim()
-            prefs.edit().putString("key", k).apply()
+            val ek = etElevenKey.text.toString().trim()
+            val vid = etVoiceId.text.toString().trim().ifEmpty { "LfQ3pGxnwOiKjnQKdwts" }
+            prefs.edit()
+                .putString("key", k)
+                .putString("eleven_key", ek)
+                .putString("voice_id", vid)
+                .apply()
             if (k.isNotBlank()) keyBar.visibility = View.GONE
-            Toast.makeText(this, "API Key सुरक्षित हो गई", Toast.LENGTH_SHORT).show()
+            val msg = if (ek.isNotBlank()) "Gemini + ElevenLabs Keys सेव हो गईं!" else "Gemini Key सेव हो गई!"
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
         }
         findViewById<Button>(R.id.btnPersonaToggle).setOnClickListener {
             personaBar.visibility = if (personaBar.visibility == View.VISIBLE) View.GONE else View.VISIBLE
@@ -1383,12 +1496,18 @@ class MainActivity : AppCompatActivity() {
 
     private fun checkPermsAndStart() {
         val key = etApiKey.text.toString().trim()
+        val ek = etElevenKey.text.toString().trim()
+        val vid = etVoiceId.text.toString().trim().ifEmpty { "LfQ3pGxnwOiKjnQKdwts" }
         if (key.isBlank()) {
             keyBar.visibility = View.VISIBLE
             Toast.makeText(this, "पहले ऊपर अपनी Gemini API Key डालकर SAVE दबाएं", Toast.LENGTH_LONG).show()
             return
         }
-        getSharedPreferences("maya", MODE_PRIVATE).edit().putString("key", key).apply()
+        getSharedPreferences("maya", MODE_PRIVATE).edit()
+            .putString("key", key)
+            .putString("eleven_key", ek)
+            .putString("voice_id", vid)
+            .apply()
 
         val perms = mutableListOf(
             Manifest.permission.RECORD_AUDIO,
@@ -1478,4 +1597,4 @@ class MainActivity : AppCompatActivity() {
     }
 }
 """)
-print("PART 2 FINAL BUILD-READY UPDATED")
+print("PART 2 FINAL BUILD-READY WITH ELEVENLABS UPDATED")
