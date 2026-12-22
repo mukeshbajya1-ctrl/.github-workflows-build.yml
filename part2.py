@@ -366,6 +366,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
@@ -402,6 +403,7 @@ class MayaForegroundService : Service() {
     private var webSocket: WebSocket? = null
     private var audioRecord: AudioRecord? = null
     private var audioTrack: AudioTrack? = null
+    private var mediaPlayer: MediaPlayer? = null
     private var aec: AcousticEchoCanceler? = null
     private var ns: NoiseSuppressor? = null
     private var micJob: Job? = null
@@ -586,6 +588,8 @@ class MayaForegroundService : Service() {
         audioRecord = null
         try { audioTrack?.stop(); audioTrack?.release() } catch (_: Exception) {}
         audioTrack = null
+        try { mediaPlayer?.stop(); mediaPlayer?.release() } catch (_: Exception) {}
+        mediaPlayer = null
         try {
             val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
             am.mode = AudioManager.MODE_NORMAL
@@ -928,15 +932,15 @@ class MayaForegroundService : Service() {
     private fun speakWithElevenLabs(text: String) {
         val prefs = getSharedPreferences("maya", MODE_PRIVATE)
         val elevenApiKey = prefs.getString("eleven_key", "") ?: ""
-        val voiceId = (prefs.getString("voice_id", "LfQ3pGxnwOiKjnQKdwts") ?: "LfQ3pGxnwOiKjnQKdwts")
-            .ifBlank { "LfQ3pGxnwOiKjnQKdwts" }
+        val voiceId = (prefs.getString("voice_id", "EXAVITQu4vr4xnSDxMaL") ?: "EXAVITQu4vr4xnSDxMaL")
+            .ifBlank { "EXAVITQu4vr4xnSDxMaL" }
 
         if (elevenApiKey.isBlank()) return
 
         ttsJob?.cancel()
         ttsJob = CoroutineScope(Dispatchers.IO).launch {
             try {
-                val url = "https://api.elevenlabs.io/v1/text-to-speech/$voiceId/stream?output_format=pcm_24000"
+                val url = "https://api.elevenlabs.io/v1/text-to-speech/$voiceId?output_format=mp3_44100_128"
                 val bodyJson = JSONObject()
                     .put("text", text)
                     .put("model_id", "eleven_multilingual_v2")
@@ -960,34 +964,47 @@ class MayaForegroundService : Service() {
                         notifyUI()
                         return@use
                     }
-                    val stream = res.body?.byteStream() ?: return@use
-                    val buf = ByteArray(4096)
-                    isSpeaking = true
-                    statusText = "● speaking (ElevenLabs)"
-                    notifyUI()
 
-                    try { audioTrack?.play() } catch (_: Exception) {}
+                    val mp3Bytes = res.body?.bytes() ?: return@use
+                    val tempFile = File(cacheDir, "maya_reply.mp3")
+                    tempFile.writeBytes(mp3Bytes)
 
-                    var read = 0
-                    while (isActive && isRunning && stream.read(buf).also { read = it } != -1) {
-                        audioTrack?.write(buf, 0, read)
-                        var sum = 0
-                        for (j in 0 until read - 1 step 2) {
-                            val s = (buf[j + 1].toInt() shl 8) or (buf[j].toInt() and 0xFF)
-                            sum += abs(s)
+                    withContext(Dispatchers.Main) {
+                        try {
+                            mediaPlayer?.release()
+                            mediaPlayer = MediaPlayer().apply {
+                                setDataSource(tempFile.absolutePath)
+                                setAudioAttributes(
+                                    AudioAttributes.Builder()
+                                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                        .build()
+                                )
+                                prepare()
+                                isSpeaking = true
+                                currentAmp = 0.75f
+                                statusText = "● speaking (ElevenLabs)"
+                                notifyUI()
+                                setOnCompletionListener {
+                                    isSpeaking = false
+                                    currentAmp = 0.06f
+                                    statusText = "● maya (ElevenLabs)"
+                                    notifyUI()
+                                    it.release()
+                                    mediaPlayer = null
+                                }
+                                start()
+                            }
+                        } catch (e: Exception) {
+                            isSpeaking = false
+                            statusText = "● MP3 err: ${e.message?.take(30)}"
+                            notifyUI()
                         }
-                        currentAmp = ((sum / (read / 2).coerceAtLeast(1)) / 5500f).coerceIn(0.35f, 1.0f)
                     }
                 }
             } catch (e: Exception) {
-                statusText = "● 11L ex: ${e.message?.take(40)}"
-                notifyUI()
-            } finally {
                 isSpeaking = false
-                currentAmp = 0.06f
-                if (!statusText.startsWith("● 11L")) {
-                    statusText = if (useElevenLabs) "● maya (ElevenLabs)" else "● maya is listening"
-                }
+                statusText = "● 11L ex: ${e.message?.take(40)}"
                 notifyUI()
             }
         }
@@ -998,6 +1015,7 @@ class MayaForegroundService : Service() {
         currentAmp = 0.08f
         ttsJob?.cancel()
         replyBuffer.clear()
+        try { mediaPlayer?.stop(); mediaPlayer?.release(); mediaPlayer = null } catch (_: Exception) {}
         try {
             audioTrack?.pause()
             audioTrack?.flush()
@@ -1417,7 +1435,7 @@ class MainActivity : AppCompatActivity() {
 
         val savedKey = prefs.getString("key", "") ?: ""
         val savedElevenKey = prefs.getString("eleven_key", "") ?: ""
-        val savedVoiceId = prefs.getString("voice_id", "LfQ3pGxnwOiKjnQKdwts") ?: "LfQ3pGxnwOiKjnQKdwts"
+        val savedVoiceId = prefs.getString("voice_id", "EXAVITQu4vr4xnSDxMaL") ?: "EXAVITQu4vr4xnSDxMaL"
         etApiKey.setText(savedKey)
         etElevenKey.setText(savedElevenKey)
         etVoiceId.setText(savedVoiceId)
@@ -1430,7 +1448,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnSaveKey).setOnClickListener {
             val k = etApiKey.text.toString().trim()
             val ek = etElevenKey.text.toString().trim()
-            val vid = etVoiceId.text.toString().trim().ifEmpty { "LfQ3pGxnwOiKjnQKdwts" }
+            val vid = etVoiceId.text.toString().trim().ifEmpty { "EXAVITQu4vr4xnSDxMaL" }
             prefs.edit()
                 .putString("key", k)
                 .putString("eleven_key", ek)
@@ -1515,7 +1533,7 @@ class MainActivity : AppCompatActivity() {
     private fun checkPermsAndStart() {
         val key = etApiKey.text.toString().trim()
         val ek = etElevenKey.text.toString().trim()
-        val vid = etVoiceId.text.toString().trim().ifEmpty { "LfQ3pGxnwOiKjnQKdwts" }
+        val vid = etVoiceId.text.toString().trim().ifEmpty { "EXAVITQu4vr4xnSDxMaL" }
         if (key.isBlank()) {
             keyBar.visibility = View.VISIBLE
             Toast.makeText(this, "पहले ऊपर अपनी Gemini API Key डालकर SAVE दबाएं", Toast.LENGTH_LONG).show()
@@ -1615,4 +1633,4 @@ class MainActivity : AppCompatActivity() {
     }
 }
 """)
-print("PART 2 FINAL WITH ELEVENLABS ERROR REPORTING & NO SELF-INTERRUPT")
+print("PART 2 FINAL BUILD-READY WITH MP3 MEDIAPLAYER FIX")
