@@ -954,7 +954,7 @@ class MayaForegroundService : Service() {
                     statusText = "● speaking (ElevenLabs)"
                     notifyUI()
 
-                    var read: Int
+                    var read = 0
                     while (isActive && isRunning && stream.read(buf).also { read = it } != -1) {
                         audioTrack?.write(buf, 0, read)
                         var sum = 0
