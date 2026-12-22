@@ -394,10 +394,9 @@ class MayaForegroundService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val client = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
-        .writeTimeout(8, TimeUnit.SECONDS)
-        .pingInterval(15, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
         .build()
 
     private var webSocket: WebSocket? = null
@@ -627,8 +626,7 @@ class MayaForegroundService : Service() {
     }
 
     private fun connectGeminiLive(apiKey: String) {
-        val apiVersion = if (useElevenLabs) "v1alpha" else "v1beta"
-        val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.$apiVersion.GenerativeService.BidiGenerateContent?key=$apiKey"
+        val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$apiKey"
         val request = Request.Builder().url(url).build()
 
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
@@ -1605,4 +1603,4 @@ class MainActivity : AppCompatActivity() {
     }
 }
 """)
-print("PART 2 FINAL BUILD-READY WITH ELEVENLABS FIX")
+print("PART 2 FINAL BUILD-READY WITH V1BETA & NO PING TIMEOUT")
