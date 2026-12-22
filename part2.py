@@ -789,31 +789,27 @@ class MayaForegroundService : Service() {
             cleanHindiPrompt
         }
 
-        val genConfig = if (useElevenLabs) {
-            JSONObject()
-                .put("responseModalities", JSONArray().put("TEXT"))
-        } else {
-            JSONObject()
-                .put("responseModalities", JSONArray().put("AUDIO"))
-                .put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
-                .put("speechConfig", JSONObject().put("voiceConfig", JSONObject()
-                    .put("prebuiltVoiceConfig", JSONObject().put("voiceName", selectedVoice))
-                ))
-        }
+        val modelName = "models/gemini-2.5-flash-native-audio-preview-12-2025"
 
-        val modelName = if (useElevenLabs) {
-            "models/gemini-2.0-flash-exp"
-        } else {
-            "models/gemini-2.5-flash-native-audio-preview-12-2025"
-        }
+        val genConfig = JSONObject()
+            .put("responseModalities", JSONArray().put("AUDIO"))
+            .put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+            .put("speechConfig", JSONObject().put("voiceConfig", JSONObject()
+                .put("prebuiltVoiceConfig", JSONObject().put("voiceName", selectedVoice))
+            ))
 
-        return JSONObject().put("setup", JSONObject()
+        val setupObj = JSONObject()
             .put("model", modelName)
             .put("generationConfig", genConfig)
             .put("realtimeInputConfig", vadConfig)
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", finalPrompt))))
             .put("tools", tools)
-        )
+
+        if (useElevenLabs) {
+            setupObj.put("outputAudioTranscription", JSONObject())
+        }
+
+        return JSONObject().put("setup", setupObj)
     }
 
     private fun handleServerMessage(ws: WebSocket, raw: String) {
@@ -836,6 +832,15 @@ class MayaForegroundService : Service() {
                 val sc = obj.getJSONObject("serverContent")
                 if (sc.optBoolean("interrupted", false)) {
                     stopPlaybackImmediately()
+                }
+                val outTrans = sc.optJSONObject("outputTranscription")
+                if (outTrans != null) {
+                    val t = outTrans.optString("text", "").trim()
+                    if (t.isNotEmpty() && useElevenLabs) {
+                        replyBuffer.append(t).append(" ")
+                        subtitleText = replyBuffer.toString().trim()
+                        notifyUI()
+                    }
                 }
                 if (sc.has("modelTurn")) {
                     val parts = sc.getJSONObject("modelTurn").optJSONArray("parts")
@@ -1603,4 +1608,4 @@ class MainActivity : AppCompatActivity() {
     }
 }
 """)
-print("PART 2 FINAL BUILD-READY WITH V1BETA & NO PING TIMEOUT")
+print("PART 2 FINAL BUILD-READY WITH OUTPUT AUDIO TRANSCRIPTION")
