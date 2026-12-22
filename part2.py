@@ -627,7 +627,8 @@ class MayaForegroundService : Service() {
     }
 
     private fun connectGeminiLive(apiKey: String) {
-        val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$apiKey"
+        val apiVersion = if (useElevenLabs) "v1alpha" else "v1beta"
+        val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.$apiVersion.GenerativeService.BidiGenerateContent?key=$apiKey"
         val request = Request.Builder().url(url).build()
 
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
@@ -647,11 +648,11 @@ class MayaForegroundService : Service() {
                 setupDone = false
                 micJob?.cancel()
                 if (!userStopped && isRunning) {
-                    statusText = "● reconnecting..."
+                    statusText = "● err: ${t.message ?: "reconnecting..."}"
                     notifyUI()
                     handler.postDelayed({
                         if (!userStopped && isRunning) connectGeminiLive(apiKey)
-                    }, 1000)
+                    }, 1500)
                 } else {
                     stopEverything()
                     stopSelf()
@@ -662,11 +663,13 @@ class MayaForegroundService : Service() {
                 setupDone = false
                 micJob?.cancel()
                 if (!userStopped && isRunning) {
-                    statusText = "● reconnecting..."
+                    statusText = "● closed ($code): $reason"
                     notifyUI()
-                    handler.postDelayed({
-                        if (!userStopped && isRunning) connectGeminiLive(apiKey)
-                    }, 1000)
+                    if (code != 1007 && code != 1008) {
+                        handler.postDelayed({
+                            if (!userStopped && isRunning) connectGeminiLive(apiKey)
+                        }, 1500)
+                    }
                 } else {
                     stopEverything()
                     stopSelf()
@@ -791,7 +794,6 @@ class MayaForegroundService : Service() {
         val genConfig = if (useElevenLabs) {
             JSONObject()
                 .put("responseModalities", JSONArray().put("TEXT"))
-                .put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
         } else {
             JSONObject()
                 .put("responseModalities", JSONArray().put("AUDIO"))
@@ -1603,4 +1605,4 @@ class MainActivity : AppCompatActivity() {
     }
 }
 """)
-print("PART 2 FINAL BUILD-READY WITH ELEVENLABS MODEL FIX")
+print("PART 2 FINAL BUILD-READY WITH ELEVENLABS FIX")
