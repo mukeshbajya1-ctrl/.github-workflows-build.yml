@@ -323,32 +323,58 @@ w("app/src/main/res/layout/activity_main.xml", r"""
         </RelativeLayout>
     </LinearLayout>
 
-    <!-- Hidden API Key Input Bar -->
+    <!-- Hidden API Key & ElevenLabs Input Bar -->
     <LinearLayout
         android:id="@+id/keyBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="top"
         android:background="#0F172A"
-        android:orientation="horizontal"
-        android:padding="8dp"
+        android:orientation="vertical"
+        android:padding="10dp"
         android:visibility="gone">
 
         <EditText
             android:id="@+id/etApiKey"
-            android:layout_width="0dp"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
             android:hint="Gemini API Key यहाँ डालें"
             android:textColor="#FFFFFF"
             android:textColorHint="#64748B"
             android:textSize="12sp" />
 
-        <Button
-            android:id="@+id/btnSaveKey"
-            android:layout_width="wrap_content"
+        <EditText
+            android:id="@+id/etElevenKey"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="SAVE" />
+            android:layout_marginTop="4dp"
+            android:hint="ElevenLabs API Key (sk_...)"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#64748B"
+            android:textSize="12sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:orientation="horizontal">
+
+            <EditText
+                android:id="@+id/etVoiceId"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:hint="Voice ID (जैसे LfQ3pGxnwOiKjnQKdwts)"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#64748B"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnSaveKey"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="SAVE" />
+        </LinearLayout>
     </LinearLayout>
 
     <!-- Hidden Persona Input Bar -->
@@ -406,4 +432,4 @@ w("app/src/main/res/layout/activity_main.xml", r"""
 </FrameLayout>
 """)
 
-print("PART 1 OK")
+print("PART 1 FINAL OK")
