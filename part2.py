@@ -383,7 +383,7 @@ class MayaForegroundService : Service() {
         @Volatile var isSpeaking = false
         @Volatile var currentAmp = 0f
         @Volatile var statusText = "● maya is ready"
-        @Volatile var subtitleText = "मैं सुनने के लिए तैयार हूँ... बोलिए।"
+        @Volatile var subtitleText = "मैं सुनने के लिए तैयार हूँ... बोलिए सर।"
 
         var onStateChanged: (() -> Unit)? = null
         private var instance: MayaForegroundService? = null
@@ -442,7 +442,7 @@ class MayaForegroundService : Service() {
             return START_NOT_STICKY
         }
 
-        val notif = buildNotification("माया सुनने के लिए तैयार है...")
+        val notif = buildNotification("माया सुनने के लिए तैयार है सर...")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         } else {
@@ -784,7 +784,7 @@ class MayaForegroundService : Service() {
             else -> "तुम्हारे बोलने का लहज़ा साफ़, शांत और स्वाभाविक होना चाहिए।"
         }
 
-        val cleanHindiPrompt = "तुम माया हो, एक समझदार और प्रभावशाली हिंदी AI साथी। तुम्हें हमेशा केवल शुद्ध, साफ़ और बोलचाल की स्वाभाविक हिंदी में ही बात करनी है। किसी भी तरह की देसी भाषा, ताने, मज़ाकिया पंच या गाली-गलौज का बिल्कुल इस्तेमाल मत करो। $moodInstruction हर जवाब छोटा, असरदार और सटीक रखो (अधिकतम 1 से 2 वाक्य)। हमेशा सम्मान के साथ 'आप' कहकर बात करो।"
+        val cleanHindiPrompt = "तुम माया हो, एक समझदार और प्रभावशाली हिंदी AI साथी। तुम्हें हमेशा केवल शुद्ध, साफ़ और बोलचाल की स्वाभाविक हिंदी में ही बात करनी है। किसी भी तरह की देसी भाषा, ताने, मज़ाकिया पंच या गाली-गलौज का बिल्कुल इस्तेमाल मत करो। $moodInstruction हर जवाब छोटा, असरदार और सटीक रखो (अधिकतम 1 से 2 वाक्य)। ज़रूरी नियम: तुम यूज़र को हमेशा आदर के साथ 'सर' (Sir) कहकर ही संबोधित करोगी और अपने लिए हमेशा स्त्रीलिंग सर्वनाम (जैसे 'मैं समझ गई', 'कर रही हूँ', 'बताती हूँ') का प्रयोग करोगी।"
 
         val customScript = prefs.getString("persona", "") ?: ""
         val finalPrompt = if (customScript.isNotBlank()) {
@@ -824,8 +824,8 @@ class MayaForegroundService : Service() {
                 setupDone = true
                 lastActivityTime = System.currentTimeMillis()
                 statusText = if (useElevenLabs) "● maya (ElevenLabs)" else if (usingHeadset) "● earbuds connected" else "● maya is listening"
-                subtitleText = "सुन रही हूँ... बोलिए।"
-                updateNotification("सुन रही हूँ — बोलिए")
+                subtitleText = "सुन रही हूँ सर... बोलिए।"
+                updateNotification("सुन रही हूँ सर — बोलिए")
                 notifyUI()
                 startMicStreaming(ws)
                 return
@@ -1041,7 +1041,7 @@ class MayaForegroundService : Service() {
         return when (name) {
             "play_youtube" -> {
                 val q = args.optString("query", "hindi song")
-                subtitleText = "जी, आपके लिए '$q' चला रही हूँ..."
+                subtitleText = "जी सर, आपके लिए '$q' चला रही हूँ..."
                 notifyUI()
                 handler.post {
                     val intent = Intent(Intent.ACTION_SEARCH).apply {
@@ -1054,7 +1054,7 @@ class MayaForegroundService : Service() {
                     }
                     handler.postDelayed({ MayaAccessibilityService.instance?.tapYouTubeFirstVideo() }, 850)
                 }
-                "जी, आपके लिए यूट्यूब पर $q खोल रही हूँ।"
+                "जी सर, आपके लिए यूट्यूब पर $q खोल रही हूँ।"
             }
             "send_whatsapp" -> {
                 val contact = args.optString("contact_name", "")
@@ -1063,31 +1063,31 @@ class MayaForegroundService : Service() {
                 if (num != null && msg.isNotBlank()) {
                     var digits = num.replace(Regex("[^0-9]"), "")
                     if (digits.length == 10) digits = "91$digits"
-                    subtitleText = "जी, $contact को संदेश भेज रही हूँ..."
+                    subtitleText = "जी सर, $contact को संदेश भेज रही हूँ..."
                     notifyUI()
                     handler.post {
                         val uri = Uri.parse("https://api.whatsapp.com/send?phone=$digits&text=${URLEncoder.encode(msg, "UTF-8")}")
                         startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage("com.whatsapp").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         handler.postDelayed({ MayaAccessibilityService.instance?.clickWhatsAppSend() }, 800)
                     }
-                    "जी, मैंने $contact को व्हाट्सएप पर संदेश भेज दिया है।"
+                    "जी सर, मैंने $contact को व्हाट्सएप पर संदेश भेज दिया है।"
                 } else {
-                    "माफ़ कीजिए जी, कॉन्टैक्ट्स में $contact का नंबर नहीं मिला।"
+                    "माफ़ कीजिए सर, कॉन्टैक्ट्स में $contact का नंबर नहीं मिला।"
                 }
             }
             "make_call" -> {
                 val contact = args.optString("contact_name", "")
                 val num = findPhoneFast(contact)
                 if (num != null) {
-                    subtitleText = "जी, अभी $contact को कॉल लगा रही हूँ..."
+                    subtitleText = "जी सर, अभी $contact को कॉल लगा रही हूँ..."
                     notifyUI()
                     handler.post {
                         val act = if (ContextCompat.checkSelfPermission(this, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) Intent.ACTION_CALL else Intent.ACTION_DIAL
                         startActivity(Intent(act, Uri.parse("tel:${num.replace(Regex("[^+0-9]"), "")}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     }
-                    "जी, अभी $contact को कॉल लगा रही हूँ।"
+                    "जी सर, अभी $contact को कॉल लगा रही हूँ।"
                 } else {
-                    "माफ़ कीजिए जी, कॉन्टैक्ट्स में $contact का नंबर नहीं मिला।"
+                    "माफ़ कीजिए सर, कॉन्टैक्ट्स में $contact का नंबर नहीं मिला।"
                 }
             }
             "control_volume" -> {
@@ -1099,7 +1099,7 @@ class MayaForegroundService : Service() {
                     action.contains("max") -> am.setStreamVolume(AudioManager.STREAM_MUSIC, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC), AudioManager.FLAG_SHOW_UI)
                     action.contains("mute") -> am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, AudioManager.FLAG_SHOW_UI)
                 }
-                "जी, फ़ोन की आवाज़ सेट कर दी है।"
+                "जी सर, फ़ोन की आवाज़ सेट कर दी है।"
             }
             "open_app" -> {
                 val app = args.optString("app_name", "").lowercase()
@@ -1110,7 +1110,7 @@ class MayaForegroundService : Service() {
                     app.contains("maps") || app.contains("मैप्स") -> "गूगल मैप्स"
                     else -> "सेटिंग्स"
                 }
-                subtitleText = "जी, आपके लिए $hindiName खोल रही हूँ..."
+                subtitleText = "जी सर, आपके लिए $hindiName खोल रही हूँ..."
                 notifyUI()
                 handler.post {
                     when {
@@ -1121,14 +1121,14 @@ class MayaForegroundService : Service() {
                         else -> startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     }
                 }
-                "लीजिए जी, $hindiName खोल दिया है।"
+                "लीजिए सर, $hindiName खोल दिया है।"
             }
             "screen_control" -> {
                 val act = args.optString("action", "").lowercase()
                 val txt = args.optString("target_text", "")
                 val acc = MayaAccessibilityService.instance
                 if (acc == null) {
-                    "माफ़ कीजिए जी, पहले ऊपर सेटिंग्स से एक्सेसिबिलिटी चालू करनी होगी।"
+                    "माफ़ कीजिए सर, पहले ऊपर सेटिंग्स से एक्सेसिबिलिटी चालू करनी होगी।"
                 } else {
                     handler.post {
                         when {
@@ -1139,7 +1139,7 @@ class MayaForegroundService : Service() {
                             act.contains("tap") && txt.isNotBlank() -> acc.clickText(txt)
                         }
                     }
-                    "जी, स्क्रीन पर वैसा ही कर दिया है।"
+                    "जी सर, स्क्रीन पर वैसा ही कर दिया है।"
                 }
             }
             "set_alarm" -> {
@@ -1156,11 +1156,11 @@ class MayaForegroundService : Service() {
                     }
                     try { startActivity(intent) } catch (_: Exception) {}
                 }
-                "जी, $h बजकर $m मिनट का अलार्म लगा दिया है।"
+                "जी सर, $h बजकर $m मिनट का अलार्म लगा दिया है।"
             }
             "navigate_maps" -> {
                 val dest = args.optString("destination", "")
-                subtitleText = "जी, $dest का रास्ता खोल रही हूँ..."
+                subtitleText = "जी सर, $dest का रास्ता खोल रही हूँ..."
                 notifyUI()
                 handler.post {
                     val uri = Uri.parse("google.navigation:q=${URLEncoder.encode(dest, "UTF-8")}")
@@ -1172,9 +1172,9 @@ class MayaForegroundService : Service() {
                         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://maps.google.com/?q=${URLEncoder.encode(dest, "UTF-8")}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     }
                 }
-                "जी, $dest का रास्ता गूगल मैप्स पर लगा दिया है।"
+                "जी सर, $dest का रास्ता गूगल मैप्स पर लगा दिया है।"
             }
-            else -> "जी, काम पूरा हो गया है।"
+            else -> "जी सर, काम पूरा हो गया है।"
         }
     }
 
@@ -1211,7 +1211,7 @@ class MayaForegroundService : Service() {
             while (isActive && isRunning && setupDone) {
                 if (System.currentTimeMillis() - lastActivityTime > 30 * 60 * 1000L) {
                     userStopped = true
-                    subtitleText = "आप शायद व्यस्त हैं जी, मैं बंद हो रही हूँ।"
+                    subtitleText = "आप शायद व्यस्त हैं सर, मैं बंद हो रही हूँ।"
                     stopEverything()
                     stopSelf()
                     break
